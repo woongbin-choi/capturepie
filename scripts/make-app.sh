@@ -34,7 +34,12 @@ PLIST
 # SIGN_IDENTITY=- 를 주면 인증서 없이(ad-hoc) 서명한다. 남에게 배포할 때 개인 인증서 정보를 넣지 않으려고 쓴다.
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk 'NR==1 && /\)/ {print $2}')}"
 if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
-  codesign --force --sign "$IDENTITY" "$APP"
+  # 배포용(Developer ID)은 공증 요건인 Hardened Runtime + 서명 시각 도장을 붙인다.
+  if [ "${HARDENED:-0}" = "1" ]; then
+    codesign --force --sign "$IDENTITY" --options runtime --timestamp "$APP"
+  else
+    codesign --force --sign "$IDENTITY" "$APP"
+  fi
 else
   echo "서명 인증서가 없어 ad-hoc 서명합니다 (재빌드마다 화면 기록 권한을 다시 줘야 할 수 있음)"
   codesign --force --sign - "$APP"
