@@ -10,7 +10,7 @@ protocol CaptureShape {
 extension ShapeKind {
     var shape: CaptureShape {
         switch self {
-        case .fullscreen, .rectangle, .combine: return RectangleShape()   // 전체 화면은 오버레이를 거치지 않아 실제로 쓰이지 않는다
+        case .fullscreen, .rectangle, .combine, .recapture: return RectangleShape()   // 전체 화면은 오버레이를 거치지 않아 실제로 쓰이지 않는다
         case .ellipse: return EllipseShape()
         case .freeform: return FreeformShape()
         }
@@ -96,9 +96,3 @@ func smoothPath(_ pts: [CGPoint], closed: Bool) -> CGPath {
     return p
 }
 
-/// 강조선 한 획.
-struct Stroke {
-    var path: CGPath
-    var width: CGFloat
-    var color: CGColor
-}

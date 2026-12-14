@@ -11,6 +11,7 @@ final class CombineController: NSObject, NSWindowDelegate {
     /// 합친 결과를 쓸 곳 / ⌘V 로 읽을 곳 (테스트에서 바꿔 끼운다)
     var outputPasteboard: NSPasteboard = .general
     var inputPasteboard: NSPasteboard = .general
+    var history: CaptureHistory? = .shared
     /// 테스트에서는 알림·소리·파일 선택 창을 끈다
     var interactive = true
     private(set) var lastCopyDetail: String?
@@ -127,6 +128,7 @@ final class CombineController: NSObject, NSWindowDelegate {
         }
         ClipboardWriter.write(img, pointScale: scale, to: outputPasteboard)
         lastOutput = img
+        history?.add(img, scale: scale, title: ShapeKind.combine.title)
         lastCopyDetail = OverlayController.detail(title: ShapeKind.combine.title, image: img, scale: scale)
         let screen = panel.screen
         close()
@@ -223,6 +225,17 @@ final class CombineView: NSView {
             images[targets.removeFirst()] = img
         }
         if let nextEmpty = ids.first(where: { images[$0] == nil }) { selected = nextEmpty } else { selected = id }
+        changed()
+    }
+
+    /// 기본 두 칸으로 되돌리고 이미지를 왼쪽부터 넣는다(⇧6 전/후). ⌘Z 로 이전 상태로 돌아갈 수 있다.
+    func replaceAll(with imgs: [CGImage]) {
+        pushUndo()
+        layout = PaneLayout()
+        images = [:]
+        let ids = layout.leafIDs
+        for (id, img) in zip(ids, imgs) { images[id] = img }
+        selected = ids.first(where: { images[$0] == nil }) ?? ids[0]
         changed()
     }
 

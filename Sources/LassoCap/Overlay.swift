@@ -16,6 +16,10 @@ final class OverlayController {
     var onClose: (() -> Void)?
     /// 복사 대상(테스트에서는 전용 페이스트보드로 바꾼다)
     var pasteboard: NSPasteboard = .general
+    /// 복사한 결과를 남길 기록(테스트에서는 따로 만든 것을 쓴다)
+    var history: CaptureHistory? = .shared
+    /// 복사가 끝나고 오버레이가 닫힌 뒤 불린다 (⇧6 전/후 비교에서 합치기 창을 열 때)
+    var onCopied: ((CGImage) -> Void)?
     /// 테스트용: 화면 없이 뷰를 직접 붙일 때
     func attachForTesting(_ view: OverlayView) { views.append(view); view.controller = self }
 
@@ -32,11 +36,13 @@ final class OverlayController {
             win.isOpaque = false
             win.backgroundColor = .clear
             win.hasShadow = false
+            win.animationBehavior = .none   // 나타날 때 페이드 없이 바로
             win.acceptsMouseMovedEvents = true
             win.isReleasedWhenClosed = false
             let view = OverlayView(frame: NSRect(origin: .zero, size: shot.screen.frame.size),
                                    image: shot.image, scale: shot.screen.backingScaleFactor, shape: shape)
             view.controller = self
+            view.displayID = shot.screen.displayID
             win.contentView = view
             windows.append(win)
             views.append(view)
@@ -60,6 +66,19 @@ final class OverlayController {
         NSCursor.crosshair.set()
     }
 
+    /// 지난번 영역을 미리 잡아 둔 상태로 시작한다(⇧6). 그 화면이 없으면 false.
+    @discardableResult
+    func preselect(_ region: CaptureRegion, note: String? = nil) -> Bool {
+        guard let idx = views.firstIndex(where: { $0.displayID == region.displayID }) else { return false }
+        let view = views[idx]
+        view.preselect(region.path, shape: region.shape, note: note)
+        if idx < windows.count {
+            windows[idx].makeKey()
+            windows[idx].makeFirstResponder(view)
+        }
+        return true
+    }
+
     func setShape(_ kind: ShapeKind) {
         guard kind.isCaptureShape else { return }
         if kind == .fullscreen {
@@ -79,26 +98,33 @@ final class OverlayController {
     var showsToast = true
 
     func copy(from view: OverlayView) {
+        view.commitText()
         guard let clip = view.selection,
               let img = Cropper.render(screenImage: view.image, screenSize: view.bounds.size, clip: clip,
                                        strokes: view.strokes, fillWhite: Settings.shared.fillWhite)
         else { close(); return }
-        finishCopy(img, scale: view.scale, title: view.shape.title)
+        finishCopy(img, scale: view.scale, title: view.shape.title,
+                   region: CaptureRegion(displayID: view.displayID, path: clip, shape: view.shape))
     }
 
     func copyFullScreen(from view: OverlayView) {
-        finishCopy(view.image, scale: view.scale, title: ShapeKind.fullscreen.title)
+        finishCopy(view.image, scale: view.scale, title: ShapeKind.fullscreen.title,
+                   region: CaptureRegion(displayID: view.displayID, path: CGPath(rect: view.bounds, transform: nil),
+                                         shape: .rectangle))
     }
 
-    private func finishCopy(_ img: CGImage, scale: CGFloat, title: String) {
+    private func finishCopy(_ img: CGImage, scale: CGFloat, title: String, region: CaptureRegion?) {
         ClipboardWriter.write(img, pointScale: scale, to: pasteboard)
+        history?.add(img, scale: scale, title: title, region: region)
         lastCopyDetail = OverlayController.detail(title: title, image: img, scale: scale)
         let screen = views.first(where: { $0.window?.frame.contains(NSEvent.mouseLocation) == true })?.window?.screen
+        let copied = onCopied
         close()
         if showsToast {
             NSSound(named: "Pop")?.play()
             CopyToast.show(detail: lastCopyDetail, on: screen)
         }
+        copied?(img)
     }
 
     /// "사각형 · 640 × 320" — 크기는 화면 point 기준
@@ -116,10 +142,13 @@ final class OverlayController {
 }
 
 /// 고정된 화면 이미지를 보여 주고 영역 지정 → 강조 → 복사를 처리한다.
-final class OverlayView: NSView {
+final class OverlayView: NSView, NSTextFieldDelegate {
     let image: CGImage
     let scale: CGFloat
     weak var controller: OverlayController?
+    var displayID: CGDirectDisplayID = 0
+    /// 힌트 앞에 붙는 안내 (⇧6 전/후 비교 등)
+    private(set) var note: String?
 
     private enum Phase { case idle, selecting, annotating, stroking }
     private var phase = Phase.idle
@@ -141,10 +170,24 @@ final class OverlayView: NSView {
     private(set) var selection: CGPath?
     private(set) var strokes: [Stroke] = []
     private var strokePoints: [CGPoint] = []
+    /// 네모·화살표·모자이크 드래그 시작점과 ⇧(정사각형)
+    private var dragStart = CGPoint.zero
+    private var dragSquare = false
     /// 강조선 굵기 (고정)
     private let strokeWidth: CGFloat = 4
     private var strokeColor: CGColor = Settings.shared.strokeColor
+    private(set) var tool: AnnotationTool = Settings.shared.annotationTool
     private var paletteRects: [(rect: CGRect, hex: String)] = []
+    private var toolRects: [(rect: CGRect, tool: AnnotationTool)] = []
+    /// 글자 도구로 입력 중인 칸
+    private(set) var textField: NSTextField?
+    /// 되돌리기용 강조 목록 스냅샷 (추가·이동·삭제 직전 상태)
+    private var undoStack: [[Stroke]] = []
+    /// 손 도구로 고른 강조
+    private(set) var selectedIndex: Int?
+    private var moveStart = CGPoint.zero
+    private var moveBase: Stroke?
+    private var movePushed = false
 
     init(frame: NSRect, image: CGImage, scale: CGFloat, shape: ShapeKind) {
         self.image = image
@@ -157,11 +200,38 @@ final class OverlayView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+    override func resetCursorRects() {
+        let c: NSCursor
+        if selection == nil { c = .crosshair }
+        else if tool == .text { c = .iBeam }
+        else if tool == .move { c = moveBase != nil ? .closedHand : .openHand }
+        else { c = .crosshair }
+        addCursorRect(bounds, cursor: c)
+    }
 
     func setShape(_ kind: ShapeKind) {
+        guard kind.isCaptureShape else { return }
         guard phase == .idle || phase == .selecting else { return }
         shape = kind
+        needsDisplay = true
+    }
+
+    /// 영역을 이미 잡은 상태로 만든다 (강조 단계부터 시작)
+    func preselect(_ path: CGPath, shape: ShapeKind, note: String? = nil) {
+        self.shape = shape
+        self.note = note
+        selection = path
+        phase = .annotating
+        lastUpWasTap = false
+        window?.invalidateCursorRects(for: self)
+        needsDisplay = true
+    }
+
+    func setTool(_ t: AnnotationTool) {
+        commitText()
+        tool = t
+        if t != .move { Settings.shared.annotationTool = t; selectedIndex = nil }
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
@@ -174,6 +244,52 @@ final class OverlayView: NSView {
         case .idle:
             return nil
         }
+    }
+
+    /// 지금 드래그 중인 강조(아직 확정 전)
+    private var pendingStroke: Stroke? {
+        guard phase == .stroking else { return nil }
+        switch tool {
+        case .pen:
+            guard strokePoints.count > 1 else { return nil }
+            return Stroke(tool: .pen, path: smoothPath(strokePoints, closed: false), width: strokeWidth, color: strokeColor)
+        case .box:
+            let r = dragRect(dragStart, current, square: dragSquare)
+            guard r.width >= 3 || r.height >= 3 else { return nil }
+            return Annotations.box(dragStart, current, square: dragSquare, width: strokeWidth, color: strokeColor)
+        case .arrow:
+            guard hypot(current.x - dragStart.x, current.y - dragStart.y) >= 8 else { return nil }
+            return Annotations.arrow(dragStart, current, width: strokeWidth, color: strokeColor)
+        case .mosaic:
+            let r = dragRect(dragStart, current, square: false)
+            guard r.width >= 4, r.height >= 4 else { return nil }
+            return Annotations.mosaic(dragStart, current, screenImage: image, screenSize: bounds.size)
+        case .text, .move:
+            return nil
+        }
+    }
+
+    /// 손 도구로 잡힌 강조. 모자이크는 늘 아래에 깔리므로 선·글자를 먼저 찾는다.
+    func hitIndex(_ p: CGPoint) -> Int? {
+        if let i = strokes.indices.reversed().first(where: { strokes[$0].tool != .mosaic && strokes[$0].hit(p) }) { return i }
+        return strokes.indices.reversed().first(where: { strokes[$0].tool == .mosaic && strokes[$0].hit(p) })
+    }
+
+    /// 지금 강조 목록을 되돌리기용으로 저장
+    private func pushUndo() {
+        undoStack.append(strokes)
+        if undoStack.count > 200 { undoStack.removeFirst() }
+    }
+
+    /// base 를 d 만큼 옮긴 것. 모자이크는 화면을 벗어나지 않게 막고, 새 자리의 화면으로 다시 뭉갠다.
+    private func move(_ base: Stroke, by d: CGVector) -> Stroke {
+        guard base.tool == .mosaic else { return base.moved(by: d) }
+        var dx = d.dx, dy = d.dy
+        dx = min(max(dx, -base.rect.minX), bounds.width - base.rect.maxX)
+        dy = min(max(dy, -base.rect.minY), bounds.height - base.rect.maxY)
+        let r = base.rect.offsetBy(dx: dx, dy: dy)
+        return Annotations.mosaic(r.origin, CGPoint(x: r.maxX, y: r.maxY), screenImage: image, screenSize: bounds.size)
+            ?? base.moved(by: CGVector(dx: dx, dy: dy))
     }
 
     // MARK: 그리기
@@ -220,25 +336,24 @@ final class OverlayView: NSView {
             ctx.restoreGState()
         }
 
-        // 강조선은 선택 영역 안에만 보이게
-        if let sel = selection, !(strokes.isEmpty && strokePoints.isEmpty) {
+        // 강조는 선택 영역 안에만 보이게 (결과 이미지와 같은 함수로 그린다)
+        let all = strokes + [pendingStroke].compactMap { $0 }
+        if let sel = selection, !all.isEmpty {
             ctx.saveGState()
             ctx.addPath(sel)
             ctx.clip()
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            for s in strokes {
-                ctx.setStrokeColor(s.color)
-                ctx.setLineWidth(s.width)
-                ctx.addPath(s.path)
-                ctx.strokePath()
-            }
-            if strokePoints.count > 1 {
-                ctx.setStrokeColor(strokeColor)
-                ctx.setLineWidth(strokeWidth)
-                ctx.addPath(smoothPath(strokePoints, closed: false))
-                ctx.strokePath()
-            }
+            Annotations.draw(all, in: ctx)
+            ctx.restoreGState()
+        }
+        if tool == .move, let i = selectedIndex, strokes.indices.contains(i) {
+            let r = strokes[i].bounds.insetBy(dx: -5, dy: -5)
+            ctx.saveGState()
+            ctx.setLineWidth(1.5)
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.8))
+            ctx.stroke(r)
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+            ctx.setStrokeColor(CGColor(red: 0.2, green: 0.6, blue: 1, alpha: 1))
+            ctx.stroke(r)
             ctx.restoreGState()
         }
 
@@ -265,7 +380,15 @@ final class OverlayView: NSView {
         case .idle, .selecting:
             text = "\(shape.title) · 드래그로 영역 지정   1 전체 복사 · 2~4 모양 변경 · ⇧ 비율 고정 · Space 누른 채 놓기=바로 복사 · ESC 취소"
         case .annotating, .stroking:
-            text = "드래그로 강조 · 숫자 1~8 또는 클릭으로 색 선택 · Enter/더블클릭 복사 · ⌘Z 되돌리기 · ESC 취소"
+            if textField != nil {
+                text = "글자 입력 중 · Enter 확정 · ESC 입력 취소"
+            } else if tool == .move {
+                text = (note.map { "\($0)   " } ?? "")
+                    + "이동 · 그린 것을 끌어서 옮기기 · Delete 고른 것 지우기 · V Q~T 도구 · Enter/더블클릭 복사 · ⌘Z 되돌리기"
+            } else {
+                text = (note.map { "\($0)   " } ?? "")
+                    + "\(tool.title) · V 이동 · Q~T 도구 · 1~8 색 · ⇧ 정사각형 · Enter/더블클릭 복사 · ⌘Z 되돌리기 · ESC 취소"
+            }
         }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
@@ -280,20 +403,55 @@ final class OverlayView: NSView {
         str.draw(at: NSPoint(x: box.minX + 14, y: box.minY + 6))
 
         paletteRects = []
+        toolRects = []
         if phase == .annotating || phase == .stroking { drawPalette(below: box) }
     }
 
-    /// 힌트 아래에 색 동그라미 팔레트. 현재 색은 굵은 테두리로 표시한다.
+    /// 힌트 아래 막대: 왼쪽은 도구(키 Q~T), 오른쪽은 색 동그라미(키 1~8).
     private func drawPalette(below box: NSRect) {
         let presets = Settings.presetColors
-        let d: CGFloat = 22, gap: CGFloat = 10
-        let total = CGFloat(presets.count) * d + CGFloat(presets.count - 1) * gap
+        let tools = AnnotationTool.allCases
+        let d: CGFloat = 22, gap: CGFloat = 10, tw: CGFloat = 30, sep: CGFloat = 22
+        let toolsWidth = CGFloat(tools.count) * tw + CGFloat(tools.count - 1) * 4
+        let colorsWidth = CGFloat(presets.count) * d + CGFloat(presets.count - 1) * gap
+        let total = toolsWidth + sep + colorsWidth
         let bg = NSRect(x: (bounds.width - total) / 2 - 12, y: box.minY - d - 26, width: total + 24, height: d + 16)
         NSColor(white: 0, alpha: 0.7).setFill()
         NSBezierPath(roundedRect: bg, xRadius: bg.height / 2, yRadius: bg.height / 2).fill()
+
+        for (i, t) in tools.enumerated() {
+            let r = NSRect(x: bg.minX + 12 + CGFloat(i) * (tw + 4), y: bg.minY + 5, width: tw, height: d + 6)
+            if t == tool {
+                NSColor(white: 1, alpha: 0.28).setFill()
+                NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+            }
+            let cfg = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+            if let img = NSImage(systemSymbolName: t.symbol, accessibilityDescription: t.title)?
+                .withSymbolConfiguration(cfg) {
+                let tinted = NSImage(size: img.size, flipped: false) { rect in
+                    img.draw(in: rect)
+                    NSColor.white.set()
+                    rect.fill(using: .sourceAtop)
+                    return true
+                }
+                tinted.draw(in: NSRect(x: r.midX - img.size.width / 2, y: r.midY - img.size.height / 2 + 1,
+                                       width: img.size.width, height: img.size.height))
+            }
+            let key = NSAttributedString(string: t.keyLabel, attributes: [
+                .font: NSFont.systemFont(ofSize: 8, weight: .bold),
+                .foregroundColor: NSColor(white: 1, alpha: 0.75),
+            ])
+            key.draw(at: NSPoint(x: r.maxX - key.size().width - 2, y: r.minY + 1))
+            toolRects.append((r, t))
+        }
+        let divX = bg.minX + 12 + toolsWidth + sep / 2
+        NSColor(white: 1, alpha: 0.25).setFill()
+        NSRect(x: divX - 0.5, y: bg.minY + 8, width: 1, height: d).fill()
+
         let current = Settings.hex(from: NSColor(cgColor: strokeColor) ?? .red)
+        let colorsX = bg.minX + 12 + toolsWidth + sep
         for (i, preset) in presets.enumerated() {
-            let r = NSRect(x: bg.minX + 12 + CGFloat(i) * (d + gap), y: bg.minY + 8, width: d, height: d)
+            let r = NSRect(x: colorsX + CGFloat(i) * (d + gap), y: bg.minY + 8, width: d, height: d)
             NSColor(cgColor: Settings.color(hex: preset.hex))?.setFill()
             NSBezierPath(ovalIn: r).fill()
             let ring = NSBezierPath(ovalIn: r.insetBy(dx: -3, dy: -3))
@@ -322,8 +480,72 @@ final class OverlayView: NSView {
     private func setStrokeColor(hex: String) {
         strokeColor = Settings.color(hex: hex)
         Settings.shared.strokeColorHex = hex
+        textField?.textColor = NSColor(cgColor: strokeColor)
         needsDisplay = true
     }
+
+    // MARK: 글자 입력
+
+    /// 클릭한 자리(글자 세로 가운데)에 입력 칸을 띄운다. 한글 조합 입력은 NSTextField 가 처리한다.
+    private func beginText(at p: CGPoint) {
+        let font = Annotations.font(Annotations.fontSize)
+        let h = ceil(font.ascender - font.descender + font.leading) + 4
+        let f = NSTextField(frame: NSRect(x: p.x - 2, y: p.y - h / 2, width: 260, height: h))
+        f.isBordered = false
+        f.drawsBackground = true
+        f.backgroundColor = NSColor(white: 0, alpha: 0.35)
+        f.focusRingType = .none
+        f.font = font
+        f.textColor = NSColor(cgColor: strokeColor)
+        f.placeholderString = "글자 입력"
+        f.cell?.usesSingleLineMode = true
+        f.cell?.isScrollable = true
+        f.delegate = self
+        addSubview(f)
+        textField = f
+        window?.makeFirstResponder(f)
+        needsDisplay = true
+    }
+
+    /// 입력 중이던 글자를 강조로 확정한다(빈 칸이면 그냥 닫음).
+    func commitText() {
+        guard let f = textField else { return }
+        let s = f.stringValue.trimmingCharacters(in: .whitespaces)
+        if !s.isEmpty {
+            pushUndo()
+            // 입력 칸 안쪽 여백만큼 보정해 화면에서 보던 자리 그대로 놓는다
+            let origin = CGPoint(x: f.frame.minX + 2, y: f.frame.minY + 2)
+            strokes.append(Annotations.text(s, at: origin, color: strokeColor))
+        }
+        cancelText()
+    }
+
+    private func cancelText() {
+        guard let f = textField else { return }
+        textField = nil
+        f.delegate = nil
+        f.removeFromSuperview()
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.insertNewline(_:)) { commitText(); return true }
+        if sel == #selector(NSResponder.cancelOperation(_:)) { cancelText(); return true }
+        return false
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let f = textField else { return }
+        let w = (f.attributedStringValue.size().width + 24).rounded()
+        f.frame.size.width = max(260, w)
+    }
+
+    /// 테스트용: 막대에서 도구 아이콘 위치(마지막으로 그린 기준)
+    func toolRect(_ t: AnnotationTool) -> CGRect? { toolRects.first { $0.tool == t }?.rect }
+
+    /// 테스트용: 입력 칸에 글자를 넣은 것처럼
+    func typeForTesting(_ s: String) { textField?.stringValue = s }
 
     // MARK: 마우스
 
@@ -335,13 +557,45 @@ final class OverlayView: NSView {
                 setStrokeColor(hex: hit.hex)
                 return
             }
+            if let hit = toolRects.first(where: { $0.rect.contains(p) }) {
+                setTool(hit.tool)
+                return
+            }
             // 더블클릭 = 복사. 강조선을 그린 뒤에도 동작한다.
             // 단, 선을 그은 직후 같은 자리를 누른 경우는 더블클릭으로 보지 않는다.
             if event.clickCount >= 2 && lastUpWasTap {
+                if let f = textField, f.stringValue.isEmpty { cancelText() }
                 controller?.copy(from: self)
                 return
             }
+            if tool == .move {
+                if let i = hitIndex(p) {
+                    selectedIndex = i
+                    moveStart = p
+                    moveBase = strokes[i]
+                    movePushed = false
+                    lastUpWasTap = false   // 강조를 누른 건 더블클릭 복사로 치지 않는다
+                    phase = .stroking
+                    window?.invalidateCursorRects(for: self)
+                } else {
+                    selectedIndex = nil
+                    lastUpWasTap = true
+                }
+                needsDisplay = true
+                return
+            }
+            if tool == .text {
+                // 입력 중에 다른 곳을 누르면 확정하고, 그 자리에서 새로 시작
+                let wasEditing = textField != nil
+                commitText()
+                lastUpWasTap = true
+                if !wasEditing { beginText(at: p) }
+                return
+            }
             strokePoints = [p]
+            dragStart = p
+            current = p
+            dragSquare = event.modifierFlags.contains(.shift)
             phase = .stroking
         case .idle, .selecting:
             start = p
@@ -362,7 +616,13 @@ final class OverlayView: NSView {
             current = p
             constrained = shiftConstrains(event)
             if let last = points.last, hypot(p.x - last.x, p.y - last.y) > 2 { points.append(p) }
+        case .stroking where tool == .move:
+            guard let base = moveBase, let i = selectedIndex, strokes.indices.contains(i) else { return }
+            if !movePushed { pushUndo(); movePushed = true }
+            strokes[i] = move(base, by: CGVector(dx: p.x - moveStart.x, dy: p.y - moveStart.y))
         case .stroking:
+            current = p
+            dragSquare = event.modifierFlags.contains(.shift)
             if let last = strokePoints.last, hypot(p.x - last.x, p.y - last.y) > 1.5 { strokePoints.append(p) }
         default:
             return
@@ -381,13 +641,17 @@ final class OverlayView: NSView {
                 selection = path
                 phase = .annotating
                 lastUpWasTap = false
+                window?.invalidateCursorRects(for: self)
                 if spaceHeld { controller?.copy(from: self); return }
             }
+        case .stroking where tool == .move:
+            moveBase = nil
+            phase = .annotating
+            window?.invalidateCursorRects(for: self)
         case .stroking:
-            lastUpWasTap = strokePoints.count <= 1
-            if strokePoints.count > 1 {
-                strokes.append(Stroke(path: smoothPath(strokePoints, closed: false), width: strokeWidth, color: strokeColor))
-            }
+            let made = pendingStroke
+            lastUpWasTap = made == nil
+            if let made { pushUndo(); strokes.append(made); selectedIndex = nil }
             strokePoints = []
             phase = .annotating
         default:
@@ -407,6 +671,9 @@ final class OverlayView: NSView {
         if phase == .selecting {
             constrained = shiftConstrains(event)
             needsDisplay = true
+        } else if phase == .stroking {
+            dragSquare = event.modifierFlags.contains(.shift)
+            needsDisplay = true
         }
     }
 
@@ -414,9 +681,11 @@ final class OverlayView: NSView {
         let cmd = event.modifierFlags.contains(.command)
         switch event.keyCode {
         case 53: // ESC
+            if textField != nil { cancelText(); return }
             controller?.close()
             return
         case 36, 76: // Enter
+            if textField != nil { commitText(); return }
             if selection != nil { controller?.copy(from: self) }
             return
         case 49: // Space
@@ -426,11 +695,23 @@ final class OverlayView: NSView {
             break
         }
         // 글자가 아니라 키 위치(keyCode)로 판별한다. 한글 입력 상태에서는 z 가 "ㅋ", g 가 "ㅎ" 로 들어오기 때문.
+        if !cmd, tool == .move, let i = selectedIndex, strokes.indices.contains(i),
+           event.keyCode == UInt16(kVK_Delete) || event.keyCode == UInt16(kVK_ForwardDelete) {
+            pushUndo()
+            strokes.remove(at: i)
+            selectedIndex = nil
+            needsDisplay = true
+            return
+        }
         if (cmd && event.keyCode == UInt16(kVK_ANSI_Z)) || event.keyCode == UInt16(kVK_Delete) {
             undo()
             return
         }
         if cmd { return }
+        if phase == .annotating, let t = AnnotationTool.from(keyCode: event.keyCode) {
+            setTool(t)
+            return
+        }
         if let d = OverlayView.digitKeyCodes[event.keyCode] {
             switch phase {
             case .idle, .selecting:
@@ -453,7 +734,9 @@ final class OverlayView: NSView {
     ]
 
     /// ⌘ 조합은 AppKit 이 keyDown 전에 여기로 먼저 보낸다. 메뉴가 없는 앱이라 여기서 직접 받아야 확실하다.
+    /// 글자 입력 중에는 ⌘Z·⌘V 등을 입력 칸이 쓰도록 넘긴다.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if textField != nil { return super.performKeyEquivalent(with: event) }
         if event.type == .keyDown, event.modifierFlags.contains(.command), event.keyCode == UInt16(kVK_ANSI_Z) {
             undo()
             return true
@@ -465,13 +748,18 @@ final class OverlayView: NSView {
         if event.keyCode == 49 { spaceHeld = false }
     }
 
-    /// 강조선이 있으면 마지막 획을, 없으면 영역 선택 자체를 취소한다.
+    /// 강조가 있으면 마지막 것을, 없으면 영역 선택 자체를 취소한다.
     private func undo() {
-        if !strokes.isEmpty {
+        if textField != nil { cancelText(); return }
+        selectedIndex = nil
+        if let prev = undoStack.popLast() {
+            strokes = prev
+        } else if !strokes.isEmpty {
             strokes.removeLast()
         } else if selection != nil {
             selection = nil
             phase = .idle
+            window?.invalidateCursorRects(for: self)
         }
         needsDisplay = true
     }

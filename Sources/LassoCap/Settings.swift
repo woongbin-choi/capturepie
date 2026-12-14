@@ -1,11 +1,12 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// 단축키로 여는 기능. 순서가 기본 단축키 숫자(1~5)다.
+/// 단축키로 여는 기능. 순서가 기본 단축키 숫자(1~6)다.
 /// fullscreen 은 영역 지정 없이 마우스가 있는 화면 전체를 바로 복사하고,
 /// combine 은 캡처가 아니라 이미지 여러 장을 칸에 넣어 합치는 창을 연다.
+/// recapture 는 마지막에 잡은 영역을 그대로 다시 찍어 이전 캡처와 나란히 합치기 창에 넣는다.
 enum ShapeKind: String, CaseIterable, Codable {
-    case fullscreen, rectangle, ellipse, freeform, combine
+    case fullscreen, rectangle, ellipse, freeform, combine, recapture
 
     var title: String {
         switch self {
@@ -14,14 +15,15 @@ enum ShapeKind: String, CaseIterable, Codable {
         case .ellipse: return "원"
         case .freeform: return "자유형"
         case .combine: return "이미지 합치기"
+        case .recapture: return "같은 영역 다시 캡처 (전/후 비교)"
         }
     }
 
     /// 메뉴·설정 창에 쓰는 이름
-    var menuTitle: String { self == .combine ? title : "\(title) 캡처" }
+    var menuTitle: String { isCaptureShape ? "\(title) 캡처" : title }
 
     /// 오버레이에서 숫자로 고를 수 있는 캡처 모양인지
-    var isCaptureShape: Bool { self != .combine }
+    var isCaptureShape: Bool { self != .combine && self != .recapture }
 
     var digit: Int { ShapeKind.allCases.firstIndex(of: self)! + 1 }
 
@@ -101,6 +103,7 @@ final class Settings {
         .ellipse: KeyCombo(keyCode: UInt32(kVK_ANSI_3), modifiers: UInt32(shiftKey), keyLabel: "3"),
         .freeform: KeyCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(shiftKey), keyLabel: "4"),
         .combine: KeyCombo(keyCode: UInt32(kVK_ANSI_5), modifiers: UInt32(shiftKey), keyLabel: "5"),
+        .recapture: KeyCombo(keyCode: UInt32(kVK_ANSI_6), modifiers: UInt32(shiftKey), keyLabel: "6"),
     ]
 
     /// 저장된 단축키 형식 버전. 0.1.0(사각형=⇧1, 삼각형 있음)에서 저장한 값은 새 배치와 겹치므로 초기화한다.
@@ -165,6 +168,16 @@ final class Settings {
     }
 
     var strokeColor: CGColor { Settings.color(hex: strokeColorHex) }
+
+    /// 마지막에 쓴 강조 도구 (기본: 네모)
+    var annotationTool: AnnotationTool {
+        get {
+            // 이동(손)은 그릴 게 없을 때 시작하면 헷갈리므로 기억하지 않는다
+            let t = d.string(forKey: "annotationTool").flatMap(AnnotationTool.init(rawValue:)) ?? .box
+            return t == .move ? .box : t
+        }
+        set { d.set(newValue.rawValue, forKey: "annotationTool") }
+    }
 
     static func color(hex: String) -> CGColor {
         let v = UInt32(hex, radix: 16) ?? 0xFF2626

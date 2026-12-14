@@ -123,7 +123,7 @@ final class SettingsWindowController: NSWindowController {
         grid.rowSpacing = 10
         grid.columnSpacing = 16
 
-        let reset = NSButton(title: "기본값(⇧1~5)으로 되돌리기", target: self, action: #selector(resetDefaults))
+        let reset = NSButton(title: "기본값(⇧1~6)으로 되돌리기", target: self, action: #selector(resetDefaults))
         reset.bezelStyle = .rounded
         let quit = NSButton(title: "LassoCap 종료", target: NSApp, action: #selector(NSApplication.terminate(_:)))
         quit.bezelStyle = .rounded
@@ -131,7 +131,7 @@ final class SettingsWindowController: NSWindowController {
         buttons.spacing = 10
 
         let note = NSTextField(wrappingLabelWithString:
-            "⇧+숫자 조합을 쓰는 동안에는 다른 앱에서 그 기호(! @ # $ %)를 입력할 수 없습니다. 메뉴바의 '단축키 일시정지'로 잠시 끄거나 여기서 조합을 바꾸세요.")
+            "⇧+숫자 조합을 쓰는 동안에는 다른 앱에서 그 기호(! @ # $ % ^)를 입력할 수 없습니다. 메뉴바의 '단축키 일시정지'로 잠시 끄거나 여기서 조합을 바꾸세요.")
         note.font = .systemFont(ofSize: 11)
         note.textColor = .secondaryLabelColor
         let reopen = NSTextField(wrappingLabelWithString:

@@ -7,25 +7,59 @@ struct ScreenShot {
 }
 
 enum ScreenGrabber {
-    /// 모든 디스플레이를 지금 상태로 찍는다. 화면 기록 권한이 없으면 throw.
+    /// 디스플레이 목록은 모니터 연결이 바뀔 때만 다시 받는다 (매번 받으면 20~40ms).
+    @MainActor private static var cachedContent: SCShareableContent?
+    @MainActor private static var observer: NSObjectProtocol?
+
+    @MainActor
+    private static func content(refresh: Bool = false) async throws -> SCShareableContent {
+        if observer == nil {
+            observer = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { cachedContent = nil }
+            }
+        }
+        if !refresh, let c = cachedContent { return c }
+        let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        cachedContent = c
+        return c
+    }
+
+    /// 앱을 켤 때 미리 받아 두어 첫 캡처도 빠르게
+    @MainActor
+    static func warmUp() {
+        Task { @MainActor in _ = try? await content() }
+    }
+
+    /// 모든 디스플레이를 지금 상태로 찍는다. 디스플레이마다 동시에 찍는다. 화면 기록 권한이 없으면 throw.
     @MainActor
     static func captureAll() async throws -> [ScreenShot] {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        var result: [ScreenShot] = []
-        for screen in NSScreen.screens {
-            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
-                  let display = content.displays.first(where: { $0.displayID == num }) else { continue }
-            let filter = SCContentFilter(display: display, excludingWindows: [])
+        var content = try await content()
+        let screens = NSScreen.screens
+        if screens.contains(where: { s in !content.displays.contains { $0.displayID == s.displayID } }) {
+            content = try await self.content(refresh: true)   // 목록이 낡았으면 한 번 새로 받는다
+        }
+        var jobs: [(index: Int, filter: SCContentFilter, cfg: SCStreamConfiguration)] = []
+        for (i, screen) in screens.enumerated() {
+            guard let display = content.displays.first(where: { $0.displayID == screen.displayID }) else { continue }
             let cfg = SCStreamConfiguration()
             let scale = screen.backingScaleFactor
             cfg.width = Int(screen.frame.width * scale)
             cfg.height = Int(screen.frame.height * scale)
             cfg.showsCursor = false
             cfg.captureResolution = .best
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
-            result.append(ScreenShot(screen: screen, image: image))
+            jobs.append((i, SCContentFilter(display: display, excludingWindows: []), cfg))
         }
-        return result
+        let images = try await withThrowingTaskGroup(of: (Int, CGImage).self) { group in
+            for job in jobs {
+                let (i, filter, cfg) = job
+                group.addTask { (i, try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)) }
+            }
+            var out: [Int: CGImage] = [:]
+            for try await (i, img) in group { out[i] = img }
+            return out
+        }
+        return screens.indices.compactMap { i in images[i].map { ScreenShot(screen: screens[i], image: $0) } }
     }
 }
 
@@ -54,14 +88,7 @@ enum Cropper {
         ctx.addPath(clip)
         ctx.clip()
         ctx.draw(screenImage, in: CGRect(origin: .zero, size: screenSize))
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        for s in strokes {
-            ctx.addPath(s.path)
-            ctx.setStrokeColor(s.color)
-            ctx.setLineWidth(s.width)
-            ctx.strokePath()
-        }
+        Annotations.draw(strokes, in: ctx)
         return ctx.makeImage()
     }
 }

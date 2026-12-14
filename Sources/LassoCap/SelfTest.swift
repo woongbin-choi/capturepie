@@ -65,6 +65,8 @@ enum SelfTest {
         }
         failures += overlayInteractionTests(screen: screen, size: size, scale: scale)
         failures += keyboardTests(screen: screen, size: size, scale: scale)
+        failures += AnnotationSelfTest.run(screen: screen, size: size, scale: scale, outDir: outDir)
+        failures += HistorySelfTest.run(screen: screen, size: size, scale: scale)
         failures += CombineSelfTest.run(outDir: outDir)
         failures += UpdateSelfTest.offline()
         // 전체 화면 결과 이미지(README 예시용)

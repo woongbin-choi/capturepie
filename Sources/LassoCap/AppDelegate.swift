@@ -7,6 +7,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var capturing = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let i = CommandLine.arguments.firstIndex(of: "--bench-capture"), i + 1 < CommandLine.arguments.count {
+            let out = CommandLine.arguments[i + 1]
+            Task { @MainActor in await CaptureBench.run(out: out) }
+            return
+        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let icon = NSImage(systemSymbolName: "lasso", accessibilityDescription: "LassoCap")
             ?? NSImage(systemSymbolName: "scissors", accessibilityDescription: "LassoCap")
@@ -21,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyHotkeys()
 
         Updater.shared.startAutomaticChecks()
+
+        if CGPreflightScreenCaptureAccess() { ScreenGrabber.warmUp() }
 
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
@@ -47,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.tag = kind.digit
             menu.addItem(item)
         }
+        menu.addItem(historyMenuItem())
         menu.addItem(.separator())
         let pause = NSMenuItem(title: "단축키 일시정지", action: #selector(togglePause), keyEquivalent: "")
         pause.target = self
@@ -77,14 +85,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var combine: CombineController?
 
     /// 이미지 합치기 창. 이미 떠 있으면 앞으로 가져온다.
-    func openCombine() {
+    /// replacing 을 주면 기본 두 칸에 왼쪽부터 넣는다(전/후 비교). 이전 내용은 ⌘Z 로 되돌릴 수 있다.
+    @discardableResult
+    func openCombine(replacing imgs: [CGImage] = []) -> CombineController {
         overlay?.close()
-        if let combine { combine.show(); return }
-        let c = CombineController()
-        c.onClose = { [weak self] in self?.combine = nil }
-        combine = c
+        let c: CombineController
+        if let combine {
+            c = combine
+        } else {
+            c = CombineController()
+            c.onClose = { [weak self] in self?.combine = nil }
+            combine = c
+        }
+        if !imgs.isEmpty { c.canvas.replaceAll(with: imgs) }
         c.show()
+        return c
     }
+
+    // MARK: 최근 캡처
+
+    private func historyMenuItem() -> NSMenuItem {
+        let items = CaptureHistory.shared.items
+        let root = NSMenuItem(title: items.isEmpty ? "최근 캡처" : "최근 캡처 (\(items.count))", action: nil, keyEquivalent: "")
+        root.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
+        let sub = NSMenu()
+        if items.isEmpty {
+            let none = NSMenuItem(title: "아직 복사한 캡처가 없습니다", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            sub.addItem(none)
+        }
+        for rec in items {
+            let title = "\(rec.detail)   \(CaptureHistory.timeLabel(rec.date))"
+            let copy = NSMenuItem(title: title, action: #selector(copyFromHistory(_:)), keyEquivalent: "")
+            copy.target = self
+            copy.representedObject = rec.id
+            copy.image = CaptureHistory.thumbnail(rec)
+            sub.addItem(copy)
+            // ⌥ 를 누르고 있으면 같은 자리가 '합치기 창에 넣기' 로 바뀐다
+            let send = NSMenuItem(title: "합치기 창에 넣기 — \(rec.detail)", action: #selector(sendHistoryToCombine(_:)), keyEquivalent: "")
+            send.target = self
+            send.representedObject = rec.id
+            send.image = copy.image
+            send.isAlternate = true
+            send.keyEquivalentModifierMask = .option
+            sub.addItem(send)
+        }
+        if !items.isEmpty {
+            sub.addItem(.separator())
+            let tip = NSMenuItem(title: "누르면 다시 복사 · ⌥ 누른 채 고르면 합치기 창에 넣기", action: nil, keyEquivalent: "")
+            tip.isEnabled = false
+            sub.addItem(tip)
+            let clear = NSMenuItem(title: "기록 지우기", action: #selector(clearHistory), keyEquivalent: "")
+            clear.target = self
+            sub.addItem(clear)
+        }
+        root.submenu = sub
+        return root
+    }
+
+    @objc private func copyFromHistory(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID, let rec = CaptureHistory.shared.record(id: id),
+              let img = rec.image else { return }
+        ClipboardWriter.write(img, pointScale: rec.scale)
+        NSSound(named: "Pop")?.play()
+        CopyToast.show(detail: rec.detail)
+    }
+
+    @objc private func sendHistoryToCombine(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID, let img = CaptureHistory.shared.record(id: id)?.image else { return }
+        let c = openCombine()
+        c.canvas.insert([img], startingAt: c.canvas.selected)
+    }
+
+    @objc private func clearHistory() { CaptureHistory.shared.clear() }
 
     @objc private func togglePause() {
         Settings.shared.hotkeysPaused.toggle()
@@ -193,6 +266,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             openCombine()
             return
         }
+        if kind == .recapture {
+            recapture()
+            return
+        }
         if let overlay {
             overlay.setShape(kind)
             return
@@ -211,6 +288,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let shot = shots.first(where: { $0.screen.frame.contains(mouse) }) ?? shots[0]
                     let scale = shot.screen.backingScaleFactor
                     ClipboardWriter.write(shot.image, pointScale: scale)
+                    let full = CGRect(origin: .zero, size: shot.screen.frame.size)
+                    CaptureHistory.shared.add(shot.image, scale: scale, title: kind.title,
+                                              region: CaptureRegion(displayID: shot.screen.displayID,
+                                                                    path: CGPath(rect: full, transform: nil), shape: .rectangle))
                     NSSound(named: "Pop")?.play()
                     CopyToast.show(detail: OverlayController.detail(title: kind.title, image: shot.image, scale: scale),
                                    on: shot.screen)
@@ -220,6 +301,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 oc.onClose = { [weak self] in self?.overlay = nil }
                 self.overlay = oc
                 oc.show()
+            } catch {
+                self.showPermissionAlert(error)
+            }
+        }
+    }
+
+    /// ⇧6: 마지막에 잡은 영역을 지금 화면에서 다시 잡아 둔 채 오버레이를 연다.
+    /// 강조하고 Enter 하면 이전 캡처(왼쪽)와 이번 캡처(오른쪽)를 합치기 창에 넣는다.
+    private func recapture() {
+        if overlay != nil { return }
+        guard let region = CaptureHistory.shared.lastRegion,
+              let before = CaptureHistory.shared.lastRegionRecord?.image else {
+            CopyToast.show(title: "다시 찍을 영역이 없습니다", detail: "먼저 ⇧1~4 로 캡처해 주세요",
+                           duration: 2.2, symbol: "arrow.counterclockwise")
+            return
+        }
+        guard !capturing else { return }
+        capturing = true
+        let previous = NSWorkspace.shared.frontmostApplication
+        Task { @MainActor in
+            defer { self.capturing = false }
+            do {
+                let shots = try await ScreenGrabber.captureAll()
+                guard shots.contains(where: { $0.screen.displayID == region.displayID }) else {
+                    CopyToast.show(title: "그 화면을 찾을 수 없습니다", detail: "지난 캡처를 한 모니터가 연결돼 있지 않습니다",
+                                   duration: 2.2, symbol: "display")
+                    return
+                }
+                let oc = OverlayController(shots: shots, shape: region.shape, previousApp: previous)
+                oc.showsToast = false
+                oc.onClose = { [weak self] in self?.overlay = nil }
+                oc.onCopied = { [weak self] after in
+                    DispatchQueue.main.async { self?.openCombine(replacing: [before, after]) }
+                }
+                self.overlay = oc
+                oc.show()
+                oc.preselect(region, note: "같은 영역 다시 캡처 → Enter 하면 전/후 합치기")
             } catch {
                 self.showPermissionAlert(error)
             }
