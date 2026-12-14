@@ -32,6 +32,14 @@
 
 <br>
 
+<p align="center">
+  <img src="assets/demo.gif" width="760" alt="LassoCap 사용 장면: 영역을 잡고 펜·네모·화살표·글자·모자이크로 강조한 뒤 Enter로 복사">
+  <br>
+  <sub>영역을 잡으면 위에 도구 막대가 뜨고, 펜·네모·화살표·글자·모자이크로 강조한 뒤 <kbd>Enter</kbd> 한 번이면 클립보드로</sub>
+</p>
+
+<br>
+
 ## 이런 걸 합니다
 
 <table>
