@@ -1,18 +1,98 @@
+<p align="center">
+  <img src="assets/shapes.png" width="760" alt="전체 화면 · 사각형 · 원 · 자유형 캡처">
+</p>
+
 <h1 align="center">LassoCap</h1>
 
-<p align="center">단축키를 누르고 원하는 모양으로 화면을 잘라, 같은 화면에서 강조한 뒤 바로 클립보드에 복사하는 macOS 메뉴바 앱입니다.<br>⌘⇧4 로 네모 캡처 → 마크업으로 빨간 네모 그리기, 이 두 단계를 한 번에 끝냅니다.</p>
+<p align="center">
+  <b>단축키 한 번 → 원하는 모양으로 자르고 → 그 자리에서 강조 → 바로 클립보드</b><br>
+  <sub>⌘⇧4 로 캡처하고 미리보기에서 빨간 네모를 다시 그리던 두 단계를 한 번에 끝내는 macOS 메뉴바 앱</sub>
+</p>
+
+<p align="center">
+  <a href="https://github.com/woongbin-choi/lassocap/releases/latest"><img src="https://img.shields.io/github/v/release/woongbin-choi/lassocap?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&color=0a84ff" alt="최신 버전"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%C2%B7%20Intel-universal-555" alt="유니버설">
+  <img src="https://img.shields.io/badge/Apple-%EA%B3%B5%EC%A6%9D%20%EC%99%84%EB%A3%8C-34c759" alt="Apple 공증 완료">
+  <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
+</p>
 
 <p align="center">
   <a href="https://github.com/woongbin-choi/lassocap/releases/latest/download/LassoCap.dmg"><img src="assets/download-button.png" width="280" alt="macOS용 다운로드"></a>
 </p>
 
 <p align="center">
-  <img src="assets/shapes.png" width="720" alt="모양별 캡처 결과">
+  <a href="#설치">설치</a> ·
+  <a href="#30초-사용법">30초 사용법</a> ·
+  <a href="#사용">단축키 전체</a> ·
+  <a href="#강조-도구">강조 도구</a> ·
+  <a href="#이미지-합치기-5">이미지 합치기</a> ·
+  <a href="#자주-묻는-질문">자주 묻는 질문</a>
 </p>
 
+<br>
+
+## 이런 걸 합니다
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>✂️ 모양대로 자르기</h3>
+      사각형·원·자유형(올가미)으로 원하는 부분만. 드래그 중 <kbd>Shift</kbd> 로 정사각·정원, 전체 화면은 누르는 즉시 복사.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🖍️ 그 자리에서 강조</h3>
+      영역을 잡은 화면 그대로 펜·네모·화살표·글자·모자이크. 색 8가지, <kbd>⌘</kbd><kbd>Z</kbd> 되돌리기.
+    </td>
+    <td width="33%" valign="top">
+      <h3>📋 바로 붙여넣기</h3>
+      <kbd>Enter</kbd> 한 번이면 클립보드로. 카톡·슬랙·Jira 어디든 <kbd>⌘</kbd><kbd>V</kbd>. 파일이 쌓이지 않습니다.
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>🔁 전/후 비교</h3>
+      고치기 전에 찍고, 고친 뒤 <kbd>⇧6</kbd>. 똑같은 영역이 잡혀 두 장이 나란히 한 장으로.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🧩 이미지 합치기</h3>
+      여러 장을 칸에 넣어 한 장으로. 분할선은 끌어서 크기 조절.
+    </td>
+    <td width="33%" valign="top">
+      <h3>⚡ 빠르게, 조용히</h3>
+      단축키를 누르자마자 화면이 어두워지고 바로 드래그. 업데이트는 메뉴에서 버튼 하나.
+    </td>
+  </tr>
+</table>
+
+## 30초 사용법
+
+> [!TIP]
+> 처음이라면 이 순서 하나만 기억하면 됩니다.
+
+1. <kbd>⇧</kbd><kbd>2</kbd> 를 누르면 화면이 어두워집니다.
+2. 잘라낼 부분을 **드래그**합니다. 놓으면 그 부분만 밝게 남습니다.
+3. 그 안에서 다시 드래그하면 **빨간 네모**가 그려집니다. (도구는 <kbd>Q</kbd>~<kbd>T</kbd>, 색은 <kbd>1</kbd>~<kbd>8</kbd>)
+4. <kbd>Enter</kbd> → **복사되었습니다** 알림이 뜨면 아무 데나 <kbd>⌘</kbd><kbd>V</kbd>.
+
 <p align="center">
+  <img src="assets/annotate.png" width="400" alt="네모·화살표·글자·모자이크로 강조한 캡처">
+  &nbsp;&nbsp;
   <img src="assets/toast.png" width="240" alt="복사되었습니다 알림">
 </p>
+
+<details>
+<summary><b>⇧ 비율 고정 · Space 바로 복사는 어떻게 쓰나요?</b></summary>
+<br>
+
+둘 다 **영역을 드래그하는 도중에** 누르는 키입니다.
+
+| 기능 | 하는 법 |
+| --- | --- |
+| <kbd>⇧</kbd> 비율 고정 (정사각형·정원) | 단축키를 누른 뒤 <kbd>Shift</kbd> 에서 손을 한 번 떼고, 드래그하는 동안 다시 <kbd>Shift</kbd> 를 누릅니다. 단축키의 ⇧ 를 그대로 누르고 있으면 모르고 정사각형이 되는 걸 막으려고 무시합니다. |
+| <kbd>Space</kbd> 누른 채 놓기 | 드래그하다가 마우스를 놓기 직전에 <kbd>Space</kbd> 를 누르고 있으면 강조 단계 없이 바로 복사됩니다. 영역만 잡고 <kbd>Enter</kbd> 나 더블클릭해도 같습니다. |
+
+</details>
 
 ## 설치
 
@@ -23,9 +103,12 @@ macOS 14(Sonoma) 이상, Apple Silicon·인텔 맥 모두 됩니다.
 3. Apple 공증을 받은 앱이라 경고 없이 바로 열립니다. (0.4.0 이하 버전은 처음 열 때 시스템 설정 → 개인정보 보호 및 보안 → **그래도 열기**가 필요했습니다.)
 4. **화면 기록 권한**을 물어보면 허용합니다. 시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 기록에서 LassoCap 을 켠 뒤 **앱을 다시 실행**하세요.
 
-메뉴바에 올가미 아이콘이 보이면 준비 끝입니다.
+> [!NOTE]
+> 메뉴바에 올가미 아이콘이 보이면 준비 끝입니다. 메뉴 맨 아래에서 지금 버전을 확인할 수 있습니다.
 
-### 메뉴바에 아이콘이 안 보이면
+<details>
+<summary><b>메뉴바에 아이콘이 안 보이면</b></summary>
+<br>
 
 단축키는 되는데 아이콘이 안 보이면 앱은 실행 중이고 아이콘만 가려진 것입니다.
 
@@ -33,6 +116,8 @@ macOS 14(Sonoma) 이상, Apple Silicon·인텔 맥 모두 됩니다.
 - 노치가 있는 맥북은 메뉴바 아이콘이 많으면 넘친 아이콘이 노치 뒤로 숨습니다. ⌘ 를 누른 채 다른 아이콘을 끌어 정리하거나 몇 개를 끄세요.
 - macOS 26 은 시스템 설정 → 메뉴 막대 → **메뉴 막대에 허용**에서 LassoCap 을 켜야 보입니다.
 - Bartender·Ice 같은 정리 앱을 쓰면 숨김 영역에 들어가 있을 수 있습니다.
+
+</details>
 
 ### 업데이트
 
@@ -42,9 +127,13 @@ macOS 14(Sonoma) 이상, Apple Silicon·인텔 맥 모두 됩니다.
 - 업데이트는 DMG 를 내려받아 파일 해시와 서명을 확인한 뒤 앱을 바꾸고 다시 실행합니다. 중간에 실패하면 지금 앱이 그대로 남습니다.
 - Applications 폴더에 옮겨 둔 앱에서만 됩니다(DMG 안에서 바로 실행 중이면 안 됨).
 - **0.3.0 보다 먼저 설치했다면** 앱에 업데이트 기능이 없습니다. 이번 한 번만 메뉴바 아이콘 → 종료(또는 활성 상태 보기에서 LassoCap 종료) 후 위 다운로드 버튼으로 받은 DMG 의 LassoCap 을 Applications 에 덮어쓰고 다시 여세요. 그다음부터는 설정에서 업데이트됩니다.
-- 0.4.1 부터 Developer ID 로 서명해서 업데이트해도 화면 기록 권한이 유지됩니다. 단, **0.4.0 이하에서 0.4.1 로 넘어갈 때 한 번만** 권한이 풀립니다. 캡처가 안 되면 시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 기록에서 LassoCap 을 **−로 지우고** 앱을 다시 실행해 허용한 뒤, 한 번 더 다시 실행하세요.
 
-### 직접 빌드
+> [!IMPORTANT]
+> 0.4.1 부터 Developer ID 로 서명해서 업데이트해도 화면 기록 권한이 유지됩니다. 단, **0.4.0 이하에서 0.4.1 이상으로 넘어갈 때 한 번만** 권한이 풀립니다. 캡처가 안 되면 시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 기록에서 LassoCap 을 **−로 지우고** 앱을 다시 실행해 허용한 뒤, 한 번 더 다시 실행하세요.
+
+<details>
+<summary><b>직접 빌드하기</b></summary>
+<br>
 
 Xcode(또는 Command Line Tools)가 필요합니다.
 
@@ -52,33 +141,33 @@ Xcode(또는 Command Line Tools)가 필요합니다.
 git clone https://github.com/woongbin-choi/lassocap && cd lassocap
 scripts/make-app.sh          # dist/LassoCap.app
 open dist/LassoCap.app
-scripts/make-dmg.sh          # 배포용 dist/LassoCap.dmg
+scripts/make-dmg.sh          # 배포용 dist/LassoCap.dmg (Developer ID 서명 + 공증)
 ```
+
+</details>
 
 
 ## 사용
 
+> 기본 단축키는 <kbd>⇧1</kbd>~<kbd>⇧6</kbd> 이고, 메뉴바 아이콘 → **단축키 설정…** 에서 마음대로 바꿀 수 있습니다.
+
 | 단축키 (기본값) | 동작 |
 | --- | --- |
-| ⇧1 | 전체 화면 캡처 — 마우스가 있는 화면을 바로 복사 (아무것도 안 해도 됨) |
-| ⇧2 / ⇧3 / ⇧4 | 사각형 / 원 / 자유형 캡처 시작 |
-| ⇧5 | 이미지 합치기 창 열기 (아래 참고) |
-| ⇧6 | 같은 영역 다시 캡처 → 이전 캡처와 나란히 합치기 창에 (전/후 비교, 아래 참고) |
-| 드래그 | 영역 지정 (⇧ 누르면 정사각·정원) |
+| <kbd>⇧1</kbd> | 전체 화면 캡처 — 마우스가 있는 화면을 바로 복사 (아무것도 안 해도 됨) |
+| <kbd>⇧2</kbd> / <kbd>⇧3</kbd> / <kbd>⇧4</kbd> | 사각형 / 원 / 자유형 캡처 시작 |
+| <kbd>⇧5</kbd> | 이미지 합치기 창 열기 (아래 참고) |
+| <kbd>⇧6</kbd> | 같은 영역 다시 캡처 → 이전 캡처와 나란히 합치기 창에 (전/후 비교, 아래 참고) |
+| 드래그 | 영역 지정 (드래그 중 <kbd>Shift</kbd> 누르면 정사각·정원, 위 접힌 설명 참고) |
 | 1 / 2~4 | 영역 지정 전: 화면 전체 바로 복사 / 모양 바꾸기 |
-| Space 누른 채 놓기 | 강조 없이 바로 복사 |
+| <kbd>Space</kbd> 누른 채 놓기 | 강조 없이 바로 복사 |
 | 영역 지정 후 드래그 | 고른 도구로 강조 (아래 표) |
 | 영역 지정 후 V / Q / W / E / R / T | 도구: 이동(손) / 펜 / 네모 / 화살표 / 글자 / 모자이크 (아이콘 클릭도 됨) |
 | 영역 지정 후 숫자 1~8 / 색 동그라미 클릭 | 강조 색 바꾸기 (1 빨강 · 2 주황 · 3 노랑 · 4 초록 · 5 파랑 · 6 보라 · 7 검정 · 8 흰색) |
-| ⌘Z / Delete | 마지막 강조 지우기 → 다 지우면 영역 선택 취소 |
-| Enter / 더블클릭 | 복사하고 닫기 |
-| ESC | 취소 |
+| <kbd>⌘Z</kbd> / <kbd>Delete</kbd> | 마지막 강조 지우기 → 다 지우면 영역 선택 취소 |
+| <kbd>Enter</kbd> / 더블클릭 | 복사하고 닫기 |
+| <kbd>ESC</kbd> | 취소 |
 
 ### 강조 도구
-
-<p align="center">
-  <img src="assets/annotate.png" width="400" alt="네모·화살표·글자·모자이크로 강조한 캡처">
-</p>
 
 | 도구 (키) | 사용법 |
 | --- | --- |
@@ -133,6 +222,8 @@ scripts/make-dmg.sh          # 배포용 dist/LassoCap.dmg
 - 원본 해상도를 최대한 유지하도록 결과 크기를 정합니다(최대 4배, 한 변 8000px).
 - 캡처(⇧2~4)로 복사한 뒤 합치기 창에서 ⌘V 하면 캡처 두 장을 바로 합칠 수 있습니다.
 
+### 그 밖의 동작과 설정
+
 - 복사가 끝나면 화면 아래에서 **복사되었습니다** 알림이 통 튀어 올라왔다 사라집니다(모양과 크기 표시).
 - 자유형은 시작점 근처로 돌아오면 초록 점이 뜨고, 거기서 놓으면 매끈하게 닫힙니다.
 - 한글 입력 상태에서도 모든 키가 그대로 동작합니다.
@@ -143,10 +234,68 @@ scripts/make-dmg.sh          # 배포용 dist/LassoCap.dmg
 - 메뉴의 **강조 브러시 색**에서 기본 색을 고르거나 "직접 고르기…"로 아무 색이나 지정합니다. 마지막에 쓴 색이 다음 캡처에도 유지됩니다.
 - **모양 바깥을 흰색으로 채우기**를 끄면 바깥이 투명한 PNG 로 복사됩니다.
 
-## 자체 테스트
+## 자주 묻는 질문
+
+<details>
+<summary><b>단축키를 눌러도 아무 일이 없거나, 캡처가 바탕화면만 찍혀요</b></summary>
+<br>
+
+화면 기록 권한이 없거나 풀린 상태입니다. 시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 기록에서 LassoCap 을 켜고 앱을 다시 실행하세요. 켜져 있는데도 안 되면 **−로 지운 뒤** 다시 실행해 허용하세요. 메뉴의 **화면 기록 권한 열기…** 로 바로 갈 수 있습니다.
+
+</details>
+
+<details>
+<summary><b><code>!</code> <code>@</code> <code>#</code> 가 안 쳐져요</b></summary>
+<br>
+
+기본 단축키가 ⇧+숫자라서 그렇습니다. 메뉴의 **단축키 일시정지**로 잠깐 끄거나, **단축키 설정…** 에서 <kbd>⌘⇧1</kbd> 이나 <kbd>⇧F1</kbd> 같은 조합으로 바꾸세요.
+
+</details>
+
+<details>
+<summary><b>붙여넣었더니 모양 바깥이 검게 나와요</b></summary>
+<br>
+
+투명 배경을 검게 보여 주는 앱이 있어서 기본은 바깥을 흰색으로 채웁니다. 메뉴의 **모양 바깥을 흰색으로 채우기**가 꺼져 있다면 켜세요.
+
+</details>
+
+<details>
+<summary><b>캡처한 이미지를 어디에 저장하나요? 인터넷으로 보내나요?</b></summary>
+<br>
+
+파일로 저장하지 않고 클립보드에만 넣습니다. 최근 캡처 기록도 메모리에만 있다가 앱을 끄면 사라집니다. 네트워크는 하루 한 번 GitHub 에서 새 버전이 있는지 확인할 때만 쓰며, 설정에서 끌 수 있습니다.
+
+</details>
+
+<details>
+<summary><b>메뉴를 열어 둔 채 단축키를 눌러도 되나요?</b></summary>
+<br>
+
+됩니다(0.4.3 부터). 메뉴가 닫히고 바로 캡처가 시작됩니다.
+
+</details>
+
+## 버전 기록
+
+| 버전 | 바뀐 점 |
+| --- | --- |
+| **0.4.4** | 0.4.3 에서 드래그 중 <kbd>Shift</kbd> 비율 고정이 안 되던 문제 수정 |
+| 0.4.3 | 캡처가 더 빨리 열림(화면이 곧바로 어두워짐), 메뉴를 연 상태에서도 단축키 동작 |
+| 0.4.2 | 메뉴 맨 아래에 현재 버전 표시 |
+| 0.4.1 | Developer ID 서명 + Apple 공증. 업데이트해도 화면 기록 권한 유지 |
+| 0.4.0 이하 | 모양별 캡처, 강조 도구, 이미지 합치기, 전/후 비교, 최근 캡처, 앱 안 업데이트 |
+
+전체 내역은 [Releases](https://github.com/woongbin-choi/lassocap/releases) 에 있습니다.
+
+<details>
+<summary><b>자체 테스트 (개발용)</b></summary>
+<br>
 
 화면 기록 권한 없이 자르기·합성·클립보드·마우스/키보드 조작을 확인합니다(일반 클립보드는 건드리지 않음).
 
 ```sh
 swift build && .build/debug/LassoCap --selftest /tmp/lassocap-selftest
 ```
+
+</details>

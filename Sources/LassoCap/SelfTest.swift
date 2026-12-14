@@ -190,6 +190,15 @@ enum SelfTest {
             v.shiftReleasedSinceOpen = false
             select(v, w, flags: .shift); doubleClick(v, w)
         }
+        scenario("⇧ 뗀 신호를 못 받았어도(오버레이 활성화 전에 뗌) 드래그 중 ⇧ 면 정사각형", shape: .rectangle, expectCopy: true,
+                 expectSize: (Int(200 * scale), Int(200 * scale))) { v, w in
+            // 0.4.3 회귀: flagsChanged 가 쓰던 앱으로 가 버려 비율 고정이 영영 안 켜지던 경우
+            v.shiftReleasedSinceOpen = false
+            v.mouseDown(with: ev(.leftMouseDown, 100, 100, win: w))
+            v.mouseDragged(with: ev(.leftMouseDragged, 300, 240, flags: .shift, win: w))
+            v.mouseUp(with: ev(.leftMouseUp, 300, 240, flags: .shift, win: w))
+            doubleClick(v, w)
+        }
         scenario("⇧ 한 번 뗐다가 다시 누르면 정사각형", shape: .rectangle, expectCopy: true,
                  expectSize: (Int(200 * scale), Int(200 * scale))) { v, w in
             v.shiftReleasedSinceOpen = false

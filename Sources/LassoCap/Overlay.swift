@@ -91,6 +91,7 @@ final class OverlayController {
     /// 앱을 활성화하고 마우스가 있는 화면의 오버레이에 키 입력을 준다.
     func becomeActive() {
         guard !windows.isEmpty else { return }
+        views.forEach { $0.noteModifiers(NSEvent.modifierFlags) }
         NSApp.activate(ignoringOtherApps: true)
         let mouse = NSEvent.mouseLocation
         for (win, view) in zip(windows, views) {
@@ -609,6 +610,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     // MARK: 마우스
 
     override func mouseDown(with event: NSEvent) {
+        noteModifiers(event.modifierFlags)
         let p = convert(event.locationInWindow, from: nil)
         switch phase {
         case .annotating:
@@ -722,7 +724,14 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     // MARK: 키보드
 
     private func shiftConstrains(_ event: NSEvent) -> Bool {
-        shiftReleasedSinceOpen && event.modifierFlags.contains(.shift)
+        noteModifiers(event.modifierFlags)
+        return shiftReleasedSinceOpen && event.modifierFlags.contains(.shift)
+    }
+
+    /// ⇧ 를 뗐는지는 flagsChanged 로 알지만, 오버레이가 키 입력을 받기 전(화면을 찍는 0.1초 남짓)에 떼면
+    /// 그 이벤트는 쓰던 앱으로 간다. 그래서 마우스 이벤트·활성화 시점의 수정키 상태로도 뗀 것을 알아챈다.
+    func noteModifiers(_ flags: NSEvent.ModifierFlags) {
+        if !flags.contains(.shift) { shiftReleasedSinceOpen = true }
     }
 
     override func flagsChanged(with event: NSEvent) {
