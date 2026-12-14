@@ -74,6 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(perm)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "LassoCap 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(.separator())
+        // 누를 수 없는 회색 줄. 업데이트가 됐는지 눈으로 바로 확인하는 용도.
+        let version = NSMenuItem(title: "LassoCap \(Updater.shared.currentVersion)", action: nil, keyEquivalent: "")
+        version.isEnabled = false
+        menu.addItem(version)
     }
 
     @objc private func captureFromMenu(_ sender: NSMenuItem) {
