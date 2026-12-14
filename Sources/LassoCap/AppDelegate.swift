@@ -12,6 +12,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in await CaptureBench.run(out: out) }
             return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--bench-exclude"), i + 1 < CommandLine.arguments.count {
+            let out = CommandLine.arguments[i + 1]
+            Task { @MainActor in await ExcludeProbe.run(out: out) }
+            return
+        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let icon = NSImage(systemSymbolName: "lasso", accessibilityDescription: "LassoCap")
             ?? NSImage(systemSymbolName: "scissors", accessibilityDescription: "LassoCap")
@@ -36,6 +41,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 메뉴
 
+    /// 메뉴가 열려 있는 동안 전역 단축키는 메뉴가 닫힐 때까지 전달되지 않는다.
+    /// 그래서 열려 있는 동안은 풀어 두고, 메뉴 항목의 단축키가 대신 받게 한다.
+    func menuWillOpen(_ menu: NSMenu) {
+        HotkeyManager.shared.unregisterAll()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        HotkeyManager.shared.registerAll()
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if let r = Updater.shared.available {
@@ -48,8 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hotkeys = Settings.shared.hotkeys
         let paused = Settings.shared.hotkeysPaused
         for kind in ShapeKind.allCases {
-            let keyText = paused ? "" : "   \(hotkeys[kind]?.display ?? "")"
-            let item = NSMenuItem(title: "\(kind.menuTitle)\(keyText)", action: #selector(captureFromMenu(_:)), keyEquivalent: "")
+            // 단축키를 메뉴 항목의 진짜 단축키로 단다. 메뉴가 열려 있는 동안에는 전역 단축키를 잠시 풀어
+            // (menuWillOpen) 같은 키를 누르면 메뉴가 닫히고 바로 캡처가 시작된다.
+            let equiv = paused ? nil : hotkeys[kind]?.menuKeyEquivalent
+            let keyText = paused || equiv != nil ? "" : "   \(hotkeys[kind]?.display ?? "")"
+            let item = NSMenuItem(title: "\(kind.menuTitle)\(keyText)", action: #selector(captureFromMenu(_:)),
+                                  keyEquivalent: equiv?.key ?? "")
+            if let equiv { item.keyEquivalentModifierMask = equiv.modifiers }
             item.target = self
             item.tag = kind.digit
             menu.addItem(item)
@@ -83,8 +103,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func captureFromMenu(_ sender: NSMenuItem) {
         guard let kind = ShapeKind.fromDigit(sender.tag) else { return }
-        // 메뉴가 닫힌 뒤 찍히도록 살짝 늦춘다
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.startCapture(kind) }
+        startCaptureAfterMenu(kind)
+    }
+
+    /// 메뉴에서 고른 뒤 캡처. 오버레이를 띄우는 모양은 찍을 때 우리 창(메뉴 포함)을 빼므로 바로 시작하고,
+    /// 오버레이 없이 바로 찍는 전체 화면만 메뉴가 사라진 뒤 찍히도록 살짝 늦춘다.
+    private func startCaptureAfterMenu(_ kind: ShapeKind) {
+        let delay = kind == .fullscreen ? 0.25 : 0.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.startCapture(kind) }
+    }
+
+    // 메뉴가 열려 있을 때 누른 단축키: 글자가 아니라 키 위치·수정키로 맞춘다(⇧1 이 "!" 로 들어와도 맞게).
+    private var menuKeyKind: ShapeKind?
+
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent,
+                              target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+                              action: UnsafeMutablePointer<Selector?>) -> Bool {
+        guard !Settings.shared.hotkeysPaused,
+              let kind = Settings.shared.hotkeys.first(where: { $0.value.matches(event) })?.key else { return false }
+        menuKeyKind = kind
+        target.pointee = self
+        action.pointee = #selector(captureFromMenuKey(_:))
+        return true
+    }
+
+    @objc private func captureFromMenuKey(_ sender: Any?) {
+        guard let kind = menuKeyKind else { return }
+        menuKeyKind = nil
+        startCaptureAfterMenu(kind)
     }
 
     private var combine: CombineController?
@@ -282,10 +328,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !capturing else { return }
         capturing = true
         let previous = NSWorkspace.shared.frontmostApplication
+        // 화면을 다 찍을 때까지(0.1초 남짓) 기다리지 않고 어두운 막부터 띄운다.
+        // 찍을 때는 이 막을 빼고 찍고, 쓰던 앱이 회색으로 찍히지 않게 활성화는 찍은 뒤에 한다.
+        var early: OverlayController?
+        if kind != .fullscreen {
+            let oc = OverlayController(screens: NSScreen.screens, shape: kind, previousApp: previous)
+            oc.onClose = { [weak self] in self?.overlay = nil }
+            self.overlay = oc
+            oc.show(activate: false)
+            early = oc
+        }
         Task { @MainActor in
             defer { self.capturing = false }
             do {
-                let shots = try await ScreenGrabber.captureAll()
+                let shots = try await ScreenGrabber.captureAll(excludingOverlay: early != nil)
+                if let early {
+                    early.fill(shots)
+                    early.becomeActive()
+                    return
+                }
                 guard !shots.isEmpty else { return }
                 if kind == .fullscreen {
                     // 전체 화면: 오버레이 없이 마우스가 있는 화면을 바로 복사
@@ -302,11 +363,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                    on: shot.screen)
                     return
                 }
-                let oc = OverlayController(shots: shots, shape: kind, previousApp: previous)
-                oc.onClose = { [weak self] in self?.overlay = nil }
-                self.overlay = oc
-                oc.show()
             } catch {
+                early?.close()
                 self.showPermissionAlert(error)
             }
         }

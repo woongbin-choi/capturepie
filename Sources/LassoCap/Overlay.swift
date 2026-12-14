@@ -22,10 +22,18 @@ final class OverlayController {
     var onCopied: ((CGImage) -> Void)?
     /// 테스트용: 화면 없이 뷰를 직접 붙일 때
     func attachForTesting(_ view: OverlayView) { views.append(view); view.controller = self }
+    var viewsForTesting: [OverlayView] { views }
 
-    init(shots: [ScreenShot], shape: ShapeKind, previousApp: NSRunningApplication?) {
+    convenience init(shots: [ScreenShot], shape: ShapeKind, previousApp: NSRunningApplication?) {
+        self.init(screens: shots.map(\.screen), shape: shape, previousApp: previousApp)
+        fill(shots)
+    }
+
+    /// 화면을 찍기 전에 오버레이부터 만든다. 찍은 화면은 fill 로 나중에 채운다.
+    init(screens: [NSScreen], shape: ShapeKind, previousApp: NSRunningApplication?) {
         self.previousApp = previousApp
-        for shot in shots {
+        for screen in screens {
+            let shot = (screen: screen, image: nil as CGImage?)
             let win = OverlayWindow(contentRect: shot.screen.frame, styleMask: [.borderless, .nonactivatingPanel],
                                     backing: .buffered, defer: false)
             win.becomesKeyOnlyIfNeeded = false
@@ -49,7 +57,40 @@ final class OverlayController {
         }
     }
 
-    func show() {
+    /// 화면을 다 채웠는지. 채우기 전에는 지금 화면 위에 어두운 막만 보인다.
+    var isFilled: Bool { !views.isEmpty && views.allSatisfy { $0.image != nil } }
+    /// 화면을 채우기 전에 복사를 누르면 채운 뒤 이어서 복사한다
+    private var pendingCopy: (() -> Void)?
+
+    /// 찍은 화면을 채운다. 못 찍은 모니터의 오버레이는 닫는다.
+    func fill(_ shots: [ScreenShot]) {
+        guard !windows.isEmpty else { return }   // 그사이 ESC 로 닫혔으면 무시
+        for (win, view) in zip(windows, views) {
+            if let shot = shots.first(where: { $0.screen.displayID == view.displayID }) {
+                view.image = shot.image
+                view.needsDisplay = true
+            } else {
+                win.orderOut(nil)
+            }
+        }
+        let keep = views.indices.filter { views[$0].image != nil }
+        windows = keep.map { windows[$0] }
+        views = keep.map { views[$0] }
+        if windows.isEmpty { close(); return }
+        if let job = pendingCopy { pendingCopy = nil; job() }
+    }
+
+    /// activate: 앱을 앞으로 가져와 키 입력을 받는다. 화면을 찍기 전에는 false 로 띄워야
+    /// 쓰던 앱이 비활성(회색) 모습으로 찍히지 않는다.
+    func show(activate: Bool = true) {
+        for win in windows { win.orderFrontRegardless() }
+        NSCursor.crosshair.set()
+        if activate { becomeActive() }
+    }
+
+    /// 앱을 활성화하고 마우스가 있는 화면의 오버레이에 키 입력을 준다.
+    func becomeActive() {
+        guard !windows.isEmpty else { return }
         NSApp.activate(ignoringOtherApps: true)
         let mouse = NSEvent.mouseLocation
         for (win, view) in zip(windows, views) {
@@ -98,9 +139,11 @@ final class OverlayController {
     var showsToast = true
 
     func copy(from view: OverlayView) {
+        guard view.image != nil else { pendingCopy = { [weak self, weak view] in if let view { self?.copy(from: view) } }; return }
         view.commitText()
         guard let clip = view.selection,
-              let img = Cropper.render(screenImage: view.image, screenSize: view.bounds.size, clip: clip,
+              let screenImage = view.image,
+              let img = Cropper.render(screenImage: screenImage, screenSize: view.bounds.size, clip: clip,
                                        strokes: view.strokes, fillWhite: Settings.shared.fillWhite)
         else { close(); return }
         finishCopy(img, scale: view.scale, title: view.shape.title,
@@ -108,7 +151,11 @@ final class OverlayController {
     }
 
     func copyFullScreen(from view: OverlayView) {
-        finishCopy(view.image, scale: view.scale, title: ShapeKind.fullscreen.title,
+        guard let image = view.image else {
+            pendingCopy = { [weak self, weak view] in if let view { self?.copyFullScreen(from: view) } }
+            return
+        }
+        finishCopy(image, scale: view.scale, title: ShapeKind.fullscreen.title,
                    region: CaptureRegion(displayID: view.displayID, path: CGPath(rect: view.bounds, transform: nil),
                                          shape: .rectangle))
     }
@@ -133,6 +180,7 @@ final class OverlayController {
     }
 
     func close() {
+        pendingCopy = nil
         windows.forEach { $0.orderOut(nil) }
         windows.removeAll()
         views.removeAll()
@@ -143,7 +191,8 @@ final class OverlayController {
 
 /// 고정된 화면 이미지를 보여 주고 영역 지정 → 강조 → 복사를 처리한다.
 final class OverlayView: NSView, NSTextFieldDelegate {
-    let image: CGImage
+    /// 고정된 화면. 찍기 전(nil)에는 실제 화면 위에 어두운 막만 그린다.
+    var image: CGImage?
     let scale: CGFloat
     weak var controller: OverlayController?
     var displayID: CGDirectDisplayID = 0
@@ -189,7 +238,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     private var moveBase: Stroke?
     private var movePushed = false
 
-    init(frame: NSRect, image: CGImage, scale: CGFloat, shape: ShapeKind) {
+    init(frame: NSRect, image: CGImage?, scale: CGFloat, shape: ShapeKind) {
         self.image = image
         self.scale = scale
         self.shape = shape
@@ -263,6 +312,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         case .mosaic:
             let r = dragRect(dragStart, current, square: false)
             guard r.width >= 4, r.height >= 4 else { return nil }
+            guard let image else { return nil }
             return Annotations.mosaic(dragStart, current, screenImage: image, screenSize: bounds.size)
         case .text, .move:
             return nil
@@ -288,6 +338,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         dx = min(max(dx, -base.rect.minX), bounds.width - base.rect.maxX)
         dy = min(max(dy, -base.rect.minY), bounds.height - base.rect.maxY)
         let r = base.rect.offsetBy(dx: dx, dy: dy)
+        guard let image else { return base.moved(by: CGVector(dx: dx, dy: dy)) }
         return Annotations.mosaic(r.origin, CGPoint(x: r.maxX, y: r.maxY), screenImage: image, screenSize: bounds.size)
             ?? base.moved(by: CGVector(dx: dx, dy: dy))
     }
@@ -296,13 +347,21 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.draw(image, in: bounds)
-
-        // 전체를 어둡게 한 뒤 선택 영역 안만 원본으로 다시 그린다.
-        // 자르기(Cropper)와 같은 nonzero 규칙이라 선이 교차해도 구멍이 생기지 않고 결과와 똑같이 보인다.
-        ctx.setFillColor(CGColor(gray: 0, alpha: 0.45))
-        ctx.fill(bounds)
-        if let p = livePath {
+        if let image {
+            ctx.draw(image, in: bounds)
+            // 전체를 어둡게 한 뒤 선택 영역 안만 원본으로 다시 그린다.
+            // 자르기(Cropper)와 같은 nonzero 규칙이라 선이 교차해도 구멍이 생기지 않고 결과와 똑같이 보인다.
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.45))
+            ctx.fill(bounds)
+        } else {
+            // 아직 화면을 찍는 중(0.1초 남짓): 실제 화면 위에 막만 깔고 선택 영역은 뚫어 둔다
+            ctx.clear(bounds)
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.45))
+            ctx.addRect(bounds)
+            if let p = livePath { ctx.addPath(p) }
+            ctx.fillPath(using: .evenOdd)
+        }
+        if let p = livePath, let image {
             ctx.saveGState()
             ctx.addPath(p)
             ctx.clip()

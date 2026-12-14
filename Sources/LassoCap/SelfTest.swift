@@ -67,6 +67,7 @@ enum SelfTest {
         failures += keyboardTests(screen: screen, size: size, scale: scale)
         failures += AnnotationSelfTest.run(screen: screen, size: size, scale: scale, outDir: outDir)
         failures += HistorySelfTest.run(screen: screen, size: size, scale: scale)
+        failures += FillSelfTest.run(screen: screen)
         failures += CombineSelfTest.run(outDir: outDir)
         failures += UpdateSelfTest.offline()
         // 전체 화면 결과 이미지(README 예시용)
@@ -113,6 +114,7 @@ enum SelfTest {
             if !ok { failures += 1 }
             print("\(ok ? "PASS" : "FAIL") 단축키 표시 keyCode \(code) → \(got)")
         }
+        failures += MenuKeySelfTest.run()
         print(failures == 0 ? "ALL PASS" : "\(failures) FAIL")
         return failures == 0 ? 0 : 1
     }
