@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/shapes.png" width="760" alt="전체 화면 · 사각형 · 원 · 자유형 캡처">
-</p>
-
 <h1 align="center">LassoCap</h1>
 
 <p align="center">
