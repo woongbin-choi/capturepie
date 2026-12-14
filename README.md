@@ -11,7 +11,12 @@
 
 ## 설치
 
-1. [**LassoCap.dmg 다운로드**](https://github.com/woongbin-choi/lassocap/releases/latest/download/LassoCap.dmg) (macOS 14 이상, Apple Silicon·인텔)
+<p align="center">
+  <a href="https://github.com/woongbin-choi/lassocap/releases/latest/download/LassoCap.dmg"><img src="assets/download-button.png" width="280" alt="macOS용 다운로드"></a><br>
+  <sub>macOS 14 이상 · Apple Silicon·인텔</sub>
+</p>
+
+1. 위 버튼으로 LassoCap.dmg 를 받습니다.
 2. DMG를 열고 LassoCap을 Applications 폴더로 끌어다 놓습니다.
 3. 처음 실행할 때 **화면 기록 권한**을 허용하고 앱을 한 번 다시 실행합니다.
 
