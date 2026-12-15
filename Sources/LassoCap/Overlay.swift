@@ -55,6 +55,18 @@ final class OverlayController {
             windows.append(win)
             views.append(view)
         }
+        if shape == .window { loadWindows() }
+    }
+
+    /// 창 캡처용 창 자리를 읽어 각 화면 뷰의 좌표로 나눠 준다. 우리 오버레이는 빠진다.
+    private var windowsLoaded = false
+    func loadWindows() {
+        windowsLoaded = true
+        let all = WindowFinder.visibleWindows()
+        for (win, view) in zip(windows, views) {
+            view.windowRects = all.map { $0.offsetBy(dx: -win.frame.minX, dy: -win.frame.minY) }
+            view.updateHover()
+        }
     }
 
     /// 화면을 다 채웠는지. 채우기 전에는 지금 화면 위에 어두운 막만 보인다.
@@ -131,6 +143,7 @@ final class OverlayController {
             }
             return
         }
+        if kind == .window && !windowsLoaded { loadWindows() }
         views.forEach { $0.setShape(kind) }
     }
 
@@ -219,6 +232,9 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     private(set) var selection: CGPath?
     private(set) var strokes: [Stroke] = []
+    /// 창 캡처: 이 화면 좌표로 옮긴 창 자리(맨 앞 것부터)와 마우스가 올라간 창
+    var windowRects: [CGRect] = []
+    private(set) var hoverWindow: CGRect?
     private var strokePoints: [CGPoint] = []
     /// 네모·화살표·모자이크 드래그 시작점과 ⇧(정사각형)
     private var dragStart = CGPoint.zero
@@ -263,7 +279,38 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         guard kind.isCaptureShape else { return }
         guard phase == .idle || phase == .selecting else { return }
         shape = kind
+        updateHover()
         needsDisplay = true
+    }
+
+    // MARK: 창 캡처
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        // 키 창이 아닌 다른 모니터의 오버레이도 마우스 움직임을 받도록
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateHover(at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// 창 캡처 모드에서 마우스 아래 창을 밝힌다. p 가 없으면 지금 마우스 위치.
+    func updateHover(at p: CGPoint? = nil) {
+        var next: CGRect?
+        if shape == .window, phase == .idle {
+            let point = p ?? window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
+            if let point, bounds.contains(point) {
+                next = WindowFinder.topmost(at: point, in: windowRects)?.intersection(bounds)
+                if let r = next, r.isNull || r.width < 5 || r.height < 5 { next = nil }
+            }
+        }
+        if next != hoverWindow {
+            hoverWindow = next
+            needsDisplay = true
+        }
     }
 
     /// 영역을 이미 잡은 상태로 만든다 (강조 단계부터 시작)
@@ -292,7 +339,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         case .annotating, .stroking:
             return selection
         case .idle:
-            return nil
+            return hoverWindow.map { CGPath(rect: $0, transform: nil) }
         }
     }
 
@@ -315,7 +362,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             guard r.width >= 4, r.height >= 4 else { return nil }
             guard let image else { return nil }
             return Annotations.mosaic(dragStart, current, screenImage: image, screenSize: bounds.size)
-        case .text, .move:
+        case .text, .move, .number:
             return nil
         }
     }
@@ -438,16 +485,21 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         let text: String
         switch phase {
         case .idle, .selecting:
-            text = "\(shape.title) · 드래그로 영역 지정   1 전체 복사 · 2~4 모양 변경 · ⇧ 비율 고정 · Space 누른 채 놓기=바로 복사 · ESC 취소"
+            if shape == .window {
+                text = "창 · 창을 클릭하면 그 창 · 드래그하면 사각형   1 전체 복사 · 2~4 모양 변경 · Space 누른 채 클릭=바로 복사 · ESC 취소"
+            } else {
+                text = "\(shape.title) · 드래그로 영역 지정   1 전체 복사 · 2~4·7 모양 변경 · ⇧ 비율 고정 · Space 누른 채 놓기=바로 복사 · ESC 취소"
+            }
         case .annotating, .stroking:
             if textField != nil {
                 text = "글자 입력 중 · Enter 확정 · ESC 입력 취소"
             } else if tool == .move {
                 text = (note.map { "\($0)   " } ?? "")
-                    + "이동 · 그린 것을 끌어서 옮기기 · Delete 고른 것 지우기 · V Q~T 도구 · Enter/더블클릭 복사 · ⌘Z 되돌리기"
+                    + "이동 · 그린 것을 끌어서 옮기기 · Delete 고른 것 지우기 · V Q~Y 도구 · Enter/더블클릭 복사 · ⌘Z 되돌리기"
             } else {
                 text = (note.map { "\($0)   " } ?? "")
-                    + "\(tool.title) · V 이동 · Q~T 도구 · 1~8 색 · ⇧ 정사각형 · Enter/더블클릭 복사 · ⌘Z 되돌리기 · ESC 취소"
+                    + (tool == .number ? "번호 · 누를 때마다 다음 번호 · V 이동 · Q~Y 도구 · 1~8 색 · Enter 복사 · ⌘Z 되돌리기 · ESC 취소"
+                       : "\(tool.title) · V 이동 · Q~Y 도구 · 1~8 색 · ⇧ 정사각형 · Enter/더블클릭 복사 · ⌘Z 되돌리기 · ESC 취소")
             }
         }
         let attrs: [NSAttributedString.Key: Any] = [
@@ -467,7 +519,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         if phase == .annotating || phase == .stroking { drawPalette(below: box) }
     }
 
-    /// 힌트 아래 막대: 왼쪽은 도구(키 Q~T), 오른쪽은 색 동그라미(키 1~8).
+    /// 힌트 아래 막대: 왼쪽은 도구(키 V, Q~Y), 오른쪽은 색 동그라미(키 1~8).
     private func drawPalette(below box: NSRect) {
         let presets = Settings.presetColors
         let tools = AnnotationTool.allCases
@@ -645,6 +697,15 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                 needsDisplay = true
                 return
             }
+            if tool == .number {
+                // 누를 때마다 다음 번호를 그 자리에 찍는다. 빠르게 두 번 눌러도 복사가 아니라 두 개가 찍힌다.
+                pushUndo()
+                strokes.append(Annotations.number(Annotations.nextNumber(in: strokes), at: p, color: strokeColor))
+                selectedIndex = nil
+                lastUpWasTap = false
+                needsDisplay = true
+                return
+            }
             if tool == .text {
                 // 입력 중에 다른 곳을 누르면 확정하고, 그 자리에서 새로 시작
                 let wasEditing = textField != nil
@@ -664,6 +725,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             points = [p]
             constrained = shiftConstrains(event)
             phase = .selecting
+            hoverWindow = nil
         case .stroking:
             break
         }
@@ -696,8 +758,19 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         case .selecting:
             guard let path = livePath else { return }
             let box = path.boundingBoxOfPath
-            if box.width < 5 || box.height < 5 {
+            // 창 캡처에서 그냥 클릭하면 누른 자리의 창을 잡는다
+            let clickedWindow = shape == .window && (box.width < 5 || box.height < 5)
+                ? WindowFinder.topmost(at: start, in: windowRects)?.intersection(bounds) : nil
+            if let r = clickedWindow, !r.isNull, r.width >= 5, r.height >= 5 {
+                hoverWindow = nil
+                selection = CGPath(rect: r, transform: nil)
+                phase = .annotating
+                lastUpWasTap = false
+                window?.invalidateCursorRects(for: self)
+                if spaceHeld { controller?.copy(from: self); return }
+            } else if box.width < 5 || box.height < 5 {
                 phase = .idle   // 클릭이나 아주 작은 드래그는 무시
+                updateHover()
             } else {
                 selection = path
                 phase = .annotating
@@ -828,6 +901,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             selection = nil
             phase = .idle
             window?.invalidateCursorRects(for: self)
+            updateHover()
         }
         needsDisplay = true
     }

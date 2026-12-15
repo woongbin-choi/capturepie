@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 /// 영역을 잡은 뒤 쓰는 강조 도구. 키는 글자가 아니라 키 위치(V Q W E R T)라 한글 입력 상태에서도 같다.
 /// move(손)는 그리는 도구가 아니라 이미 그린 강조를 골라 옮기는 도구다.
 enum AnnotationTool: String, CaseIterable {
-    case move, pen, box, arrow, text, mosaic
+    case move, pen, box, arrow, text, mosaic, number
 
     var title: String {
         switch self {
@@ -14,6 +14,7 @@ enum AnnotationTool: String, CaseIterable {
         case .arrow: return "화살표"
         case .text: return "글자"
         case .mosaic: return "모자이크"
+        case .number: return "번호"
         }
     }
 
@@ -25,6 +26,7 @@ enum AnnotationTool: String, CaseIterable {
         case .arrow: return "arrow.up.right"
         case .text: return "textformat"
         case .mosaic: return "checkerboard.rectangle"
+        case .number: return "1.circle"
         }
     }
 
@@ -36,6 +38,7 @@ enum AnnotationTool: String, CaseIterable {
         case .arrow: return "E"
         case .text: return "R"
         case .mosaic: return "T"
+        case .number: return "Y"
         }
     }
 
@@ -47,13 +50,14 @@ enum AnnotationTool: String, CaseIterable {
         case .arrow: return UInt16(kVK_ANSI_E)
         case .text: return UInt16(kVK_ANSI_R)
         case .mosaic: return UInt16(kVK_ANSI_T)
+        case .number: return UInt16(kVK_ANSI_Y)
         }
     }
 
     static func from(keyCode: UInt16) -> AnnotationTool? { allCases.first { $0.keyCode == keyCode } }
 }
 
-/// 강조 하나(펜 획·네모·화살표·글자·모자이크). 좌표는 화면 point(좌하단 원점).
+/// 강조 하나(펜 획·네모·화살표·글자·모자이크·번호). 좌표는 화면 point(좌하단 원점).
 struct Stroke {
     var tool: AnnotationTool = .pen
     /// 펜·네모·화살표 몸통 선
@@ -62,7 +66,7 @@ struct Stroke {
     var color: CGColor
     /// 화살표 머리(채움)
     var head: CGPath? = nil
-    /// 글자
+    /// 글자, 번호 스탬프의 숫자
     var text: String? = nil
     var origin: CGPoint = .zero
     var fontSize: CGFloat = Annotations.fontSize
@@ -75,7 +79,7 @@ extension Stroke {
     /// 손 도구로 잡을 수 있는 자리인지. 선은 굵기보다 넉넉하게, 글자·모자이크는 사각형 안.
     func hit(_ p: CGPoint) -> Bool {
         switch tool {
-        case .text, .mosaic:
+        case .text, .mosaic, .number:
             return rect.insetBy(dx: -4, dy: -4).contains(p)
         default:
             let wide = path.copy(strokingWithWidth: width + 12, lineCap: .round, lineJoin: .round, miterLimit: 10)
@@ -97,7 +101,7 @@ extension Stroke {
     /// 선택 표시용 테두리
     var bounds: CGRect {
         switch tool {
-        case .text, .mosaic: return rect
+        case .text, .mosaic, .number: return rect
         default: return path.boundingBoxOfPath.union(head?.boundingBoxOfPath ?? .null).insetBy(dx: -width / 2, dy: -width / 2)
         }
     }
@@ -131,6 +135,32 @@ enum Annotations {
         head.closeSubpath()
         return Stroke(tool: .arrow, path: shaft, width: width, color: color, head: head,
                       rect: CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)))
+    }
+
+    /// 번호 스탬프 지름(point)
+    static let numberDiameter: CGFloat = 28
+
+    /// center 에 n 이 적힌 동그라미. 두 자리 이상이면 가로로 늘린다.
+    static func number(_ n: Int, at center: CGPoint, color: CGColor) -> Stroke {
+        let s = "\(n)"
+        let d = numberDiameter
+        let w = max(d, NSAttributedString(string: s, attributes: [.font: numberFont]).size().width + 14)
+        let r = CGRect(x: center.x - w / 2, y: center.y - d / 2, width: w, height: d)
+        return Stroke(tool: .number, path: CGPath(roundedRect: r, cornerWidth: d / 2, cornerHeight: d / 2, transform: nil),
+                      width: 0, color: color, text: s, origin: center, rect: r)
+    }
+
+    /// 다음에 찍을 번호: 지금 있는 번호 중 가장 큰 것 + 1 (되돌리거나 지우면 그만큼 다시 줄어든다)
+    static func nextNumber(in strokes: [Stroke]) -> Int {
+        (strokes.filter { $0.tool == .number }.compactMap { $0.text.flatMap(Int.init) }.max() ?? 0) + 1
+    }
+
+    static var numberFont: NSFont { .systemFont(ofSize: 15, weight: .heavy) }
+
+    /// 밝은 색 동그라미엔 검은 글자, 어두운 색엔 흰 글자
+    static func isLight(_ color: CGColor) -> Bool {
+        let c = NSColor(cgColor: color)?.usingColorSpace(.sRGB) ?? .red
+        return 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.6
     }
 
     static func font(_ size: CGFloat) -> NSFont { .systemFont(ofSize: size, weight: .bold) }
@@ -187,6 +217,30 @@ enum Annotations {
         ctx.setLineJoin(.round)
         for s in strokes where s.tool != .mosaic {
             switch s.tool {
+            case .number:
+                guard let t = s.text else { continue }
+                let pill = CGPath(roundedRect: s.rect, cornerWidth: s.rect.height / 2, cornerHeight: s.rect.height / 2, transform: nil)
+                ctx.saveGState()
+                // 어느 배경에서도 보이게 살짝 그림자 + 흰 테두리
+                ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 3, color: CGColor(gray: 0, alpha: 0.45))
+                ctx.setFillColor(s.color)
+                ctx.addPath(pill)
+                ctx.fillPath()
+                ctx.restoreGState()
+                ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.95))
+                ctx.setLineWidth(2)
+                ctx.addPath(CGPath(roundedRect: s.rect.insetBy(dx: 1, dy: 1), cornerWidth: s.rect.height / 2 - 1,
+                                   cornerHeight: s.rect.height / 2 - 1, transform: nil))
+                ctx.strokePath()
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+                let attr = NSAttributedString(string: t, attributes: [
+                    .font: numberFont,
+                    .foregroundColor: isLight(s.color) ? NSColor.black : NSColor.white,
+                ])
+                let sz = attr.size()
+                attr.draw(at: CGPoint(x: s.rect.midX - sz.width / 2, y: s.rect.midY - sz.height / 2))
+                NSGraphicsContext.restoreGraphicsState()
             case .text:
                 guard let t = s.text else { continue }
                 NSGraphicsContext.saveGraphicsState()

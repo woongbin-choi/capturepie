@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// 강조 도구(펜·네모·화살표·글자·모자이크) 검증. 실제 NSEvent 를 넣고, 복사된 PNG 의 픽셀을 확인한다.
+/// 강조 도구(펜·네모·화살표·글자·모자이크·번호)와 창 캡처 검증. 실제 NSEvent 를 넣고, 복사된 PNG 의 픽셀을 확인한다.
 enum AnnotationSelfTest {
     static func run(screen: CGImage, size: CGSize, scale: CGFloat, outDir: String) -> Int {
         var failures = 0
@@ -49,21 +49,22 @@ enum AnnotationSelfTest {
         }
         func isRed(_ c: (Int, Int, Int)) -> Bool { c.0 > 200 && c.1 < 90 && c.2 < 90 }
 
-        func check(_ name: String, _ body: (OverlayView, NSWindow, OverlayController, NSPasteboard) -> Bool) {
+        func check(_ name: String, shape: ShapeKind = .rectangle, prefix: String = "강조",
+                   _ body: (OverlayView, NSWindow, OverlayController, NSPasteboard) -> Bool) {
             let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapAnnoTest"))
             pb.clearContents()
             defer { pb.releaseGlobally() }
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
                              backing: .buffered, defer: true)
-            let v = OverlayView(frame: NSRect(origin: .zero, size: size), image: screen, scale: scale, shape: .rectangle)
+            let v = OverlayView(frame: NSRect(origin: .zero, size: size), image: screen, scale: scale, shape: shape)
             w.contentView = v
-            let oc = OverlayController(shots: [], shape: .rectangle, previousApp: nil)
+            let oc = OverlayController(shots: [], shape: shape, previousApp: nil)
             oc.pasteboard = pb
             oc.showsToast = false
             oc.attachForTesting(v)
             let ok = body(v, w, oc, pb)
             if !ok { failures += 1 }
-            print("\(ok ? "PASS" : "FAIL") 강조 \(name)")
+            print("\(ok ? "PASS" : "FAIL") \(prefix) \(name)")
         }
         func copied(_ v: OverlayView, _ w: NSWindow, _ pb: NSPasteboard) -> NSBitmapImageRep? {
             press(v, w, kVK_Return, "\r")
@@ -263,6 +264,89 @@ enum AnnotationSelfTest {
             select(v, w); v.setTool(.arrow); v.setTool(.move)
             return Settings.shared.annotationTool == .arrow
         }
+        // MARK: 번호 스탬프
+        check("Y(한글 ㅛ) → 번호 도구, 누를 때마다 1·2·3") { v, w, _, _ in
+            select(v, w)
+            press(v, w, kVK_ANSI_Y, "ㅛ")
+            guard v.tool == .number else { return false }
+            for x in [130, 180, 230] { click(v, w, CGPoint(x: CGFloat(x), y: 150)) }
+            return v.strokes.map { $0.text ?? "" } == ["1", "2", "3"] && v.strokes.allSatisfy { $0.tool == .number }
+        }
+        check("번호 도구에서 빠르게 두 번 눌러도 복사가 아니라 두 개") { v, w, _, pb in
+            select(v, w); v.setTool(.number)
+            click(v, w, CGPoint(x: 150, y: 150), clicks: 1)
+            click(v, w, CGPoint(x: 150, y: 150), clicks: 2)
+            return pb.data(forType: .png) == nil && v.strokes.count == 2
+        }
+        check("⌘Z 로 지우면 다음 번호도 되돌아감, 10 이상은 가로로 늘어남") { v, w, _, _ in
+            select(v, w); v.setTool(.number)
+            click(v, w, CGPoint(x: 130, y: 150)); click(v, w, CGPoint(x: 170, y: 150))
+            press(v, w, kVK_ANSI_Z, "ㅋ", flags: .command)
+            click(v, w, CGPoint(x: 210, y: 150))
+            let again = v.strokes.map { $0.text ?? "" } == ["1", "2"]
+            let ten = Annotations.number(10, at: .zero, color: CGColor(gray: 0, alpha: 1))
+            return again && ten.rect.width > ten.rect.height && ten.rect.height == Annotations.numberDiameter
+        }
+        check("번호가 결과 이미지에 고른 색 동그라미로, 손 도구로 옮겨짐") { v, w, _, pb in
+            select(v, w); v.setTool(.number)
+            click(v, w, CGPoint(x: 150, y: 150))
+            v.setTool(.move)
+            drag(v, w, CGPoint(x: 150, y: 150), CGPoint(x: 230, y: 150))   // +80
+            guard v.strokes.first?.origin == CGPoint(x: 230, y: 150), let rep = copied(v, w, pb) else { return false }
+            // 숫자 글자를 피해 동그라미 안 왼쪽을 본다
+            return isRed(pixel(rep, CGPoint(x: 221, y: 150))) && !isRed(pixel(rep, CGPoint(x: 141, y: 150)))
+        }
+
+        // MARK: 창 캡처 (앞 창이 뒤 창 위에 겹쳐 있음)
+        let front = CGRect(x: 120, y: 110, width: 100, height: 60)
+        let back = CGRect(x: 100, y: 100, width: 250, height: 150)
+        check("마우스 아래 맨 앞 창을 밝힘", shape: .window, prefix: "창 캡처") { v, _, _, _ in
+            v.windowRects = [front, back]
+            v.updateHover(at: CGPoint(x: 130, y: 120))
+            let onFront = v.hoverWindow == front
+            v.updateHover(at: CGPoint(x: 300, y: 200))
+            let onBack = v.hoverWindow == back
+            v.updateHover(at: CGPoint(x: 10, y: 10))
+            return onFront && onBack && v.hoverWindow == nil
+        }
+        check("클릭하면 그 창 자리가 잡히고 강조 단계로", shape: .window, prefix: "창 캡처") { v, w, _, pb in
+            v.windowRects = [front, back]
+            click(v, w, CGPoint(x: 300, y: 200))
+            guard v.selection?.boundingBoxOfPath == back, v.phaseName == "annotating",
+                  let rep = copied(v, w, pb) else { return false }
+            return rep.pixelsWide == Int(back.width * scale) && rep.pixelsHigh == Int(back.height * scale)
+        }
+        check("Space 누른 채 클릭하면 바로 복사", shape: .window, prefix: "창 캡처") { v, w, _, pb in
+            v.windowRects = [front, back]
+            press(v, w, kVK_Space, " ")
+            click(v, w, CGPoint(x: 130, y: 120))
+            let rep = pb.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
+            return rep?.pixelsWide == Int(front.width * scale) && rep?.pixelsHigh == Int(front.height * scale)
+        }
+        check("창 밖 빈 곳 클릭은 무시, 드래그는 사각형", shape: .window, prefix: "창 캡처") { v, w, _, _ in
+            v.windowRects = [front]
+            click(v, w, CGPoint(x: 10, y: 10))
+            let ignored = v.selection == nil && v.phaseName == "idle"
+            drag(v, w, CGPoint(x: 20, y: 20), CGPoint(x: 80, y: 60))
+            return ignored && v.selection?.boundingBoxOfPath == CGRect(x: 20, y: 20, width: 60, height: 40)
+        }
+        check("⌘Z 로 선택을 풀면 다시 창 고르기, 2 를 누르면 사각형으로", shape: .window, prefix: "창 캡처") { v, w, _, _ in
+            v.windowRects = [front]
+            click(v, w, CGPoint(x: 130, y: 120))
+            press(v, w, kVK_ANSI_Z, "ㅋ", flags: .command)
+            let back = v.selection == nil && v.phaseName == "idle"
+            v.updateHover(at: CGPoint(x: 130, y: 120))
+            let lit = v.hoverWindow == front
+            press(v, w, kVK_ANSI_2, "2")
+            return back && lit && v.shape == .rectangle && v.hoverWindow == nil
+        }
+        check("좌표 변환: CG(좌상단) → Cocoa(좌하단), 창 목록 읽기", prefix: "창 캡처") { _, _, _, _ in
+            let r = WindowFinder.cocoaRect(fromCG: CGRect(x: 10, y: 20, width: 100, height: 50), primaryHeight: 900)
+            _ = WindowFinder.visibleWindows()   // 권한·환경과 무관하게 죽지 않는지
+            return r == CGRect(x: 10, y: 830, width: 100, height: 50)
+                && WindowFinder.topmost(at: CGPoint(x: 5, y: 5), in: []) == nil
+        }
+
         check("화면 그림 저장(눈으로 확인용)") { v, w, _, pb in
             select(v, w)
             v.setTool(.mosaic); drag(v, w, CGPoint(x: 230, y: 110), CGPoint(x: 290, y: 140))
@@ -272,6 +356,8 @@ enum AnnotationSelfTest {
             press(v, w, kVK_ANSI_1, "1")
             v.setTool(.text); click(v, w, CGPoint(x: 210, y: 175)); v.typeForTesting("여기 확인")
             press(v, w, kVK_Return, "\r")
+            press(v, w, kVK_ANSI_5, "5")
+            v.setTool(.number); click(v, w, CGPoint(x: 260, y: 185)); click(v, w, CGPoint(x: 285, y: 160))
             v.setTool(.move); click(v, w, CGPoint(x: 115, y: 170))   // 네모를 골라 선택 테두리까지 보이게
             guard let bmp = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return false }
             v.cacheDisplay(in: v.bounds, to: bmp)

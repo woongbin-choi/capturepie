@@ -1,12 +1,13 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// 단축키로 여는 기능. 순서가 기본 단축키 숫자(1~6)다.
+/// 단축키로 여는 기능. 순서가 기본 단축키 숫자(1~7)다. 순서를 바꾸면 저장된 단축키 이전(migrateV2toV3)이 틀어지니 새 기능은 끝에 붙인다.
 /// fullscreen 은 영역 지정 없이 마우스가 있는 화면 전체를 바로 복사하고,
 /// combine 은 캡처가 아니라 이미지 여러 장을 칸에 넣어 합치는 창을 연다.
 /// recapture 는 마지막에 잡은 영역을 그대로 다시 찍어 이전 캡처와 나란히 합치기 창에 넣는다.
+/// window 는 마우스를 올린 창을 밝혀 두었다가 클릭하면 그 창 자리를 잡는다(드래그하면 사각형).
 enum ShapeKind: String, CaseIterable, Codable {
-    case fullscreen, rectangle, ellipse, freeform, combine, recapture
+    case fullscreen, rectangle, ellipse, freeform, combine, recapture, window
 
     var title: String {
         switch self {
@@ -16,6 +17,7 @@ enum ShapeKind: String, CaseIterable, Codable {
         case .freeform: return "자유형"
         case .combine: return "이미지 합치기"
         case .recapture: return "같은 영역 다시 캡처 (전/후 비교)"
+        case .window: return "창"
         }
     }
 
@@ -121,7 +123,7 @@ final class Settings {
     static let shared = Settings()
     private let d = UserDefaults.standard
 
-    /// 기본값: ⌥1 전체 화면 · ⌥2 사각형 · ⌥3 원 · ⌥4 자유형 · ⌥5 합치기 · ⌥6 전/후 비교.
+    /// 기본값: ⌥1 전체 화면 · ⌥2 사각형 · ⌥3 원 · ⌥4 자유형 · ⌥5 합치기 · ⌥6 전/후 비교 · ⌥7 창.
     /// ⌥(윈도우 배열 키보드의 Alt)+숫자는 거의 안 쓰는 특수문자(¡ ™ £ ¢ ∞ §)만 막는다.
     static let defaultHotkeys: [ShapeKind: KeyCombo] = [
         .fullscreen: KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(optionKey), keyLabel: "1"),
@@ -130,6 +132,7 @@ final class Settings {
         .freeform: KeyCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(optionKey), keyLabel: "4"),
         .combine: KeyCombo(keyCode: UInt32(kVK_ANSI_5), modifiers: UInt32(optionKey), keyLabel: "5"),
         .recapture: KeyCombo(keyCode: UInt32(kVK_ANSI_6), modifiers: UInt32(optionKey), keyLabel: "6"),
+        .window: KeyCombo(keyCode: UInt32(kVK_ANSI_7), modifiers: UInt32(optionKey), keyLabel: "7"),
     ]
 
     /// 저장된 단축키 형식 버전.
