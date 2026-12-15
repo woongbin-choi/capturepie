@@ -115,6 +115,20 @@ enum SelfTest {
             print("\(ok ? "PASS" : "FAIL") 단축키 표시 keyCode \(code) → \(got)")
         }
         failures += MenuKeySelfTest.run()
+        do {
+            // 설정 창: 단축키 줄이 늘어도 창 안에 다 들어가는지(창 높이가 내용에 맞춰 커지는지)
+            let wc = SettingsWindowController(onChange: {})
+            let content = wc.window!.contentView!
+            content.layoutSubtreeIfNeeded()
+            let inside = content.subviews.allSatisfy { content.bounds.contains($0.frame) }
+            let ok = inside && content.bounds.height > 300
+            if !ok { failures += 1 }
+            print("\(ok ? "PASS" : "FAIL") 설정 창에 단축키 \(ShapeKind.allCases.count)줄이 모두 들어감 (높이 \(Int(content.bounds.height)))")
+            if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                content.cacheDisplay(in: content.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: outDir).appendingPathComponent("settings.png"))
+            }
+        }
         print(failures == 0 ? "ALL PASS" : "\(failures) FAIL")
         return failures == 0 ? 0 : 1
     }

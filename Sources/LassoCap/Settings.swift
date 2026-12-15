@@ -1,13 +1,14 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// 단축키로 여는 기능. 순서가 기본 단축키 숫자(1~7)다. 순서를 바꾸면 저장된 단축키 이전(migrateV2toV3)이 틀어지니 새 기능은 끝에 붙인다.
+/// 단축키로 여는 기능. 순서가 기본 단축키 숫자(1~8)다. 순서를 바꾸면 저장된 단축키 이전(migrateV2toV3)이 틀어지니 새 기능은 끝에 붙인다.
 /// fullscreen 은 영역 지정 없이 마우스가 있는 화면 전체를 바로 복사하고,
 /// combine 은 캡처가 아니라 이미지 여러 장을 칸에 넣어 합치는 창을 연다.
 /// recapture 는 마지막에 잡은 영역을 그대로 다시 찍어 이전 캡처와 나란히 합치기 창에 넣는다.
 /// window 는 마우스를 올린 창을 밝혀 두었다가 클릭하면 그 창 자리를 잡는다(드래그하면 사각형).
+/// record 는 같은 방식으로 영역을 잡으면 바로 화면 녹화를 시작하고, 녹화 중 다시 누르면 멈춘다.
 enum ShapeKind: String, CaseIterable, Codable {
-    case fullscreen, rectangle, ellipse, freeform, combine, recapture, window
+    case fullscreen, rectangle, ellipse, freeform, combine, recapture, window, record
 
     var title: String {
         switch self {
@@ -18,6 +19,7 @@ enum ShapeKind: String, CaseIterable, Codable {
         case .combine: return "이미지 합치기"
         case .recapture: return "같은 영역 다시 캡처 (전/후 비교)"
         case .window: return "창"
+        case .record: return "화면 녹화"
         }
     }
 
@@ -25,7 +27,10 @@ enum ShapeKind: String, CaseIterable, Codable {
     var menuTitle: String { isCaptureShape ? "\(title) 캡처" : title }
 
     /// 오버레이에서 숫자로 고를 수 있는 캡처 모양인지
-    var isCaptureShape: Bool { self != .combine && self != .recapture }
+    var isCaptureShape: Bool { self != .combine && self != .recapture && self != .record }
+
+    /// 오버레이에서 창을 밝히고 클릭으로 창을 고르는 모드인지
+    var picksWindows: Bool { self == .window || self == .record }
 
     var digit: Int { ShapeKind.allCases.firstIndex(of: self)! + 1 }
 
@@ -123,7 +128,7 @@ final class Settings {
     static let shared = Settings()
     private let d = UserDefaults.standard
 
-    /// 기본값: ⌥1 전체 화면 · ⌥2 사각형 · ⌥3 원 · ⌥4 자유형 · ⌥5 합치기 · ⌥6 전/후 비교 · ⌥7 창.
+    /// 기본값: ⌥1 전체 화면 · ⌥2 사각형 · ⌥3 원 · ⌥4 자유형 · ⌥5 합치기 · ⌥6 전/후 비교 · ⌥7 창 · ⌥8 화면 녹화.
     /// ⌥(윈도우 배열 키보드의 Alt)+숫자는 거의 안 쓰는 특수문자(¡ ™ £ ¢ ∞ §)만 막는다.
     static let defaultHotkeys: [ShapeKind: KeyCombo] = [
         .fullscreen: KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(optionKey), keyLabel: "1"),
@@ -133,6 +138,7 @@ final class Settings {
         .combine: KeyCombo(keyCode: UInt32(kVK_ANSI_5), modifiers: UInt32(optionKey), keyLabel: "5"),
         .recapture: KeyCombo(keyCode: UInt32(kVK_ANSI_6), modifiers: UInt32(optionKey), keyLabel: "6"),
         .window: KeyCombo(keyCode: UInt32(kVK_ANSI_7), modifiers: UInt32(optionKey), keyLabel: "7"),
+        .record: KeyCombo(keyCode: UInt32(kVK_ANSI_8), modifiers: UInt32(optionKey), keyLabel: "8"),
     ]
 
     /// 저장된 단축키 형식 버전.

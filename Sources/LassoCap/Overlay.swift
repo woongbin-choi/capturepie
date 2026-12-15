@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 
 /// 다른 앱을 활성 상태로 둔 채로도 키 입력(ESC·Enter·숫자·색 키)을 받는 패널.
 /// macOS 14+ 에서는 앱 활성화가 거절될 수 있어 일반 창이면 키가 안 먹는다.
-final class OverlayWindow: NSPanel {
+class OverlayWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 }
@@ -20,6 +20,8 @@ final class OverlayController {
     var history: CaptureHistory? = .shared
     /// 복사가 끝나고 오버레이가 닫힌 뒤 불린다 (⌥6 전/후 비교에서 합치기 창을 열 때)
     var onCopied: ((CGImage) -> Void)?
+    /// 녹화 모드(⌥8)에서 영역을 고르면 불린다: 화면 id, 그 화면 안의 영역(point, 좌하단 원점), 화면
+    var onRecordRegion: ((CGDirectDisplayID, CGRect, NSScreen?) -> Void)?
     /// 테스트용: 화면 없이 뷰를 직접 붙일 때
     func attachForTesting(_ view: OverlayView) { views.append(view); view.controller = self }
     var viewsForTesting: [OverlayView] { views }
@@ -55,7 +57,7 @@ final class OverlayController {
             windows.append(win)
             views.append(view)
         }
-        if shape == .window { loadWindows() }
+        if shape.picksWindows { loadWindows() }
     }
 
     /// 창 캡처용 창 자리를 읽어 각 화면 뷰의 좌표로 나눠 준다. 우리 오버레이는 빠진다.
@@ -145,6 +147,16 @@ final class OverlayController {
         }
         if kind == .window && !windowsLoaded { loadWindows() }
         views.forEach { $0.setShape(kind) }
+    }
+
+    /// 녹화 모드: 영역이 정해지면 오버레이를 닫고 녹화를 넘긴다
+    func startRecording(from view: OverlayView, rect: CGRect) {
+        let r = rect.intersection(view.bounds).integral
+        guard !r.isNull, r.width >= 16, r.height >= 16 else { return }
+        let screen = view.window?.screen
+        let callback = onRecordRegion
+        close()
+        callback?(view.displayID, r, screen)
     }
 
     /// 마지막 복사 결과 설명 (알림 부제·테스트 확인용)
@@ -300,7 +312,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     /// 창 캡처 모드에서 마우스 아래 창을 밝힌다. p 가 없으면 지금 마우스 위치.
     func updateHover(at p: CGPoint? = nil) {
         var next: CGRect?
-        if shape == .window, phase == .idle {
+        if shape.picksWindows, phase == .idle {
             let point = p ?? window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
             if let point, bounds.contains(point) {
                 next = WindowFinder.topmost(at: point, in: windowRects)?.intersection(bounds)
@@ -485,7 +497,10 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         let text: String
         switch phase {
         case .idle, .selecting:
-            if shape == .window {
+            if shape == .record {
+                let key = Settings.shared.hotkeys[.record]?.display ?? ""
+                text = "화면 녹화 · 창을 클릭하거나 드래그로 영역 지정 · Enter 이 화면 전체 · ESC 취소   녹화 중 다시 \(key) 또는 메뉴에서 멈춤"
+            } else if shape == .window {
                 text = "창 · 창을 클릭하면 그 창 · 드래그하면 사각형   1 전체 복사 · 2~4 모양 변경 · Space 누른 채 클릭=바로 복사 · ESC 취소"
             } else {
                 text = "\(shape.title) · 드래그로 영역 지정   1 전체 복사 · 2~4·7 모양 변경 · ⇧ 비율 고정 · Space 누른 채 놓기=바로 복사 · ESC 취소"
@@ -759,9 +774,18 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             guard let path = livePath else { return }
             let box = path.boundingBoxOfPath
             // 창 캡처에서 그냥 클릭하면 누른 자리의 창을 잡는다
-            let clickedWindow = shape == .window && (box.width < 5 || box.height < 5)
+            let clickedWindow = shape.picksWindows && (box.width < 5 || box.height < 5)
                 ? WindowFinder.topmost(at: start, in: windowRects)?.intersection(bounds) : nil
-            if let r = clickedWindow, !r.isNull, r.width >= 5, r.height >= 5 {
+            if shape == .record, !(box.width < 5 || box.height < 5) || clickedWindow != nil {
+                // 녹화: 강조 단계 없이 고른 영역으로 바로 녹화
+                let r = clickedWindow ?? box
+                if !r.isNull, r.width >= 16, r.height >= 16 {
+                    controller?.startRecording(from: self, rect: r)
+                    return
+                }
+                phase = .idle
+                updateHover()
+            } else if let r = clickedWindow, !r.isNull, r.width >= 5, r.height >= 5 {
                 hoverWindow = nil
                 selection = CGPath(rect: r, transform: nil)
                 phase = .annotating
@@ -827,6 +851,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             return
         case 36, 76: // Enter
             if textField != nil { commitText(); return }
+            if shape == .record, selection == nil { controller?.startRecording(from: self, rect: bounds); return }
             if selection != nil { controller?.copy(from: self) }
             return
         case 49: // Space
@@ -856,8 +881,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         if let d = OverlayView.digitKeyCodes[event.keyCode] {
             switch phase {
             case .idle, .selecting:
-                // 영역 지정 전: 1 전체 복사, 2~4 모양 바꾸기
-                if let kind = ShapeKind.fromDigit(d) { controller?.setShape(kind) }
+                // 영역 지정 전: 1 전체 복사, 2~4 모양 바꾸기 (녹화 모드에서는 바꾸지 않는다)
+                if shape != .record, let kind = ShapeKind.fromDigit(d) { controller?.setShape(kind) }
             case .annotating, .stroking:
                 // 영역 지정 후: 1~8 강조 색
                 let presets = Settings.presetColors

@@ -27,9 +27,9 @@ enum MenuKeySelfTest {
         check("⌥1 → 1+⌥, 표시 ⌥1", opt1.menuKeyEquivalent.map { $0.key == "1" && $0.modifiers == [.option] } ?? false
               && opt1.display == "⌥1")
 
-        // 기본값: ⌥1~6 (모양 순서대로)
+        // 기본값: ⌥1~8 (모양 순서대로)
         let defaults = Settings.defaultHotkeys
-        check("기본값 ⌥1~6", ShapeKind.allCases.allSatisfy { kind in
+        check("기본값 ⌥1~8", ShapeKind.allCases.allSatisfy { kind in
             defaults[kind].map { $0.modifiers == UInt32(optionKey) && $0.keyLabel == "\(kind.digit)" } ?? false
         })
 

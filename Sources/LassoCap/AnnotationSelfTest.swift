@@ -347,6 +347,49 @@ enum AnnotationSelfTest {
                 && WindowFinder.topmost(at: CGPoint(x: 5, y: 5), in: []) == nil
         }
 
+        // MARK: 화면 녹화(⌥8) 영역 고르기 — 고르면 강조 단계 없이 녹화로 넘긴다
+        func recordCheck(_ name: String, _ body: (OverlayView, NSWindow, () -> CGRect?) -> Bool) {
+            check(name, shape: .record, prefix: "화면 녹화") { v, w, oc, _ in
+                var got: CGRect?
+                oc.onRecordRegion = { _, r, _ in got = r }
+                return body(v, w, { got })
+            }
+        }
+        recordCheck("창을 클릭하면 그 창 영역으로 녹화") { v, w, got in
+            v.windowRects = [front, back]
+            v.updateHover(at: CGPoint(x: 300, y: 200))
+            let lit = v.hoverWindow == back
+            click(v, w, CGPoint(x: 300, y: 200))
+            return lit && got() == back
+        }
+        recordCheck("드래그하면 그 사각형으로 녹화") { v, w, got in
+            drag(v, w, CGPoint(x: 20, y: 20), CGPoint(x: 120, y: 80))
+            return got() == CGRect(x: 20, y: 20, width: 100, height: 60)
+        }
+        recordCheck("Enter 는 이 화면 전체") { v, w, got in
+            press(v, w, kVK_Return, "\r")
+            return got() == v.bounds
+        }
+        recordCheck("빈 곳 클릭·너무 작은 드래그는 무시, 숫자키로 모양이 바뀌지 않음") { v, w, got in
+            click(v, w, CGPoint(x: 10, y: 10))
+            drag(v, w, CGPoint(x: 20, y: 20), CGPoint(x: 30, y: 26))
+            press(v, w, kVK_ANSI_2, "2")
+            press(v, w, kVK_ANSI_1, "1")
+            return got() == nil && v.shape == .record && v.phaseName == "idle"
+        }
+        check("영역·크기 계산(좌표 뒤집기, 화면 밖 자르기, 4K 제한, 짝수)", prefix: "화면 녹화") { _, _, _, _ in
+            let src = RecordGeometry.sourceRect(CGRect(x: 10, y: 20, width: 100, height: 50), displaySize: CGSize(width: 800, height: 600))
+            let clipped = RecordGeometry.sourceRect(CGRect(x: 700, y: -10, width: 200, height: 50), displaySize: CGSize(width: 800, height: 600))
+            let retina = RecordGeometry.outputSize(points: CGSize(width: 101, height: 51), scale: 2)
+            let big = RecordGeometry.outputSize(points: CGSize(width: 2560, height: 1440), scale: 2)
+            let odd = RecordGeometry.outputSize(points: CGSize(width: 333, height: 111), scale: 1)
+            return src == CGRect(x: 10, y: 530, width: 100, height: 50)
+                && clipped == CGRect(x: 700, y: 560, width: 100, height: 40)
+                && retina == (202, 102) && big == (3840, 2160) && odd == (332, 110)
+                && RecordGeometry.clock(7.9) == "0:07" && RecordGeometry.clock(65) == "1:05"
+                && ScreenRecorder.newFileURL().pathExtension == "mp4"
+        }
+
         check("화면 그림 저장(눈으로 확인용)") { v, w, _, pb in
             select(v, w)
             v.setTool(.mosaic); drag(v, w, CGPoint(x: 230, y: 110), CGPoint(x: 290, y: 140))

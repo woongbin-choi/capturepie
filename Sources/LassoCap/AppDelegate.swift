@@ -5,6 +5,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var overlay: OverlayController?
     private var settingsWC: SettingsWindowController?
     private var capturing = false
+    /// 화면 녹화 중 표시(테두리·메뉴바 시간)
+    private var recordBorder: RecordBorderWindow?
+    private var recordTimer: Timer?
+    private var stoppingRecord = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let i = CommandLine.arguments.firstIndex(of: "--bench-capture"), i + 1 < CommandLine.arguments.count {
@@ -31,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyHotkeys()
 
         Updater.shared.startAutomaticChecks()
+        ScreenRecorder.shared.onUnexpectedStop = { [weak self] _ in self?.stopRecording() }
 
         if CGPreflightScreenCaptureAccess() { ScreenGrabber.warmUp() }
 
@@ -60,6 +65,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(up)
             menu.addItem(.separator())
         }
+        if ScreenRecorder.shared.isRecording {
+            let elapsed = Date().timeIntervalSince(ScreenRecorder.shared.startDate ?? Date())
+            let stop = NSMenuItem(title: "녹화 멈추고 복사 (\(RecordGeometry.clock(elapsed)))", action: #selector(stopRecordingFromMenu),
+                                  keyEquivalent: "")
+            stop.target = self
+            stop.image = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: nil)
+            menu.addItem(stop)
+            menu.addItem(.separator())
+        }
         let hotkeys = Settings.shared.hotkeys
         let paused = Settings.shared.hotkeysPaused
         for kind in ShapeKind.allCases {
@@ -67,7 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // (menuWillOpen) 같은 키를 누르면 메뉴가 닫히고 바로 캡처가 시작된다.
             let equiv = paused ? nil : hotkeys[kind]?.menuKeyEquivalent
             let keyText = paused || equiv != nil ? "" : "   \(hotkeys[kind]?.display ?? "")"
-            let item = NSMenuItem(title: "\(kind.menuTitle)\(keyText)", action: #selector(captureFromMenu(_:)),
+            let name = kind == .record && ScreenRecorder.shared.isRecording ? "화면 녹화 멈추기" : kind.menuTitle
+            let item = NSMenuItem(title: "\(name)\(keyText)", action: #selector(captureFromMenu(_:)),
                                   keyEquivalent: equiv?.key ?? "")
             if let equiv { item.keyEquivalentModifierMask = equiv.modifiers }
             item.target = self
@@ -313,6 +328,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: 캡처
 
     private func startCapture(_ kind: ShapeKind) {
+        if kind == .record, ScreenRecorder.shared.isRecording {
+            stopRecording()
+            return
+        }
         if kind == .combine {
             openCombine()
             return
@@ -334,6 +353,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if kind != .fullscreen {
             let oc = OverlayController(screens: NSScreen.screens, shape: kind, previousApp: previous)
             oc.onClose = { [weak self] in self?.overlay = nil }
+            if kind == .record {
+                oc.onRecordRegion = { [weak self] id, rect, screen in self?.beginRecording(displayID: id, rect: rect, screen: screen) }
+            }
             self.overlay = oc
             oc.show(activate: false)
             early = oc
@@ -406,6 +428,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } catch {
                 self.showPermissionAlert(error)
             }
+        }
+    }
+
+    // MARK: 화면 녹화
+
+    private func beginRecording(displayID: CGDirectDisplayID, rect: CGRect, screen: NSScreen?) {
+        guard let screen = screen ?? NSScreen.screens.first(where: { $0.displayID == displayID }) else { return }
+        Task { @MainActor in
+            do {
+                try await ScreenRecorder.shared.start(displayID: displayID, rect: rect, screenSize: screen.frame.size,
+                                                      scale: screen.backingScaleFactor)
+            } catch {
+                self.showPermissionAlert(error)
+                return
+            }
+            self.recordBorder = RecordBorderWindow.show(around: rect.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY))
+            self.statusItem.length = NSStatusItem.variableLength
+            let dot = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "녹화 중")?
+                .withSymbolConfiguration(.init(paletteColors: [.white, .systemRed]))
+            dot?.isTemplate = false
+            self.statusItem.button?.image = dot
+            self.statusItem.button?.imagePosition = .imageLeading
+            self.updateRecordClock()
+            self.recordTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateRecordClock() }
+            }
+        }
+    }
+
+    private func updateRecordClock() {
+        guard let began = ScreenRecorder.shared.startDate else { return }
+        let elapsed = Date().timeIntervalSince(began)
+        statusItem.button?.title = " \(RecordGeometry.clock(elapsed))"
+        if elapsed >= ScreenRecorder.maxDuration { stopRecording() }
+    }
+
+    @objc private func stopRecordingFromMenu() { stopRecording() }
+
+    /// 녹화를 멈추고 파일을 클립보드에 올린다(카톡·슬랙·Jira 에 ⌘V 하면 파일로 붙는다).
+    private func stopRecording() {
+        guard !stoppingRecord else { return }
+        stoppingRecord = true
+        recordTimer?.invalidate()
+        recordTimer = nil
+        recordBorder?.orderOut(nil)
+        recordBorder = nil
+        let icon = NSImage(systemSymbolName: "lasso", accessibilityDescription: "LassoCap")
+        icon?.isTemplate = true
+        statusItem.button?.image = icon
+        statusItem.button?.title = ""
+        statusItem.length = NSStatusItem.squareLength
+        Task { @MainActor in
+            defer { self.stoppingRecord = false }
+            guard let result = await ScreenRecorder.shared.stop() else {
+                CopyToast.show(title: "녹화를 저장하지 못했습니다", detail: "화면이 바뀌지 않았거나 녹화가 중간에 끊겼습니다",
+                               duration: 2.4, symbol: "exclamationmark.triangle")
+                return
+            }
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.writeObjects([result.url as NSURL])
+            NSSound(named: "Pop")?.play()
+            CopyToast.show(title: "녹화가 복사되었습니다",
+                           detail: "\(RecordGeometry.clock(result.duration)) · 동영상 › LassoCap 에 저장",
+                           duration: 2.4, symbol: "video.fill")
         }
     }
 

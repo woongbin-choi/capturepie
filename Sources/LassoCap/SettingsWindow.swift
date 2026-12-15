@@ -126,7 +126,7 @@ final class SettingsWindowController: NSWindowController {
         grid.rowSpacing = 10
         grid.columnSpacing = 16
 
-        let reset = NSButton(title: "기본값(⌥1~6)으로 되돌리기", target: self, action: #selector(resetDefaults))
+        let reset = NSButton(title: "기본값(⌥1~8)으로 되돌리기", target: self, action: #selector(resetDefaults))
         reset.bezelStyle = .rounded
         let quit = NSButton(title: "LassoCap 종료", target: NSApp, action: #selector(NSApplication.terminate(_:)))
         quit.bezelStyle = .rounded
