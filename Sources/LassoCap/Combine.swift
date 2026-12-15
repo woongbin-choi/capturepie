@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import UniformTypeIdentifiers
 
-/// ⇧5 로 여는 이미지 합치기 창.
+/// ⌥5 로 여는 이미지 합치기 창.
 /// 칸 클릭 → 파일 선택 · 끌어다 놓기 · ⌘V 붙여넣기로 이미지를 넣고, Enter/더블클릭으로 합쳐서 복사한다.
 final class CombineController: NSObject, NSWindowDelegate {
     let panel: NSPanel
@@ -228,7 +228,7 @@ final class CombineView: NSView {
         changed()
     }
 
-    /// 기본 두 칸으로 되돌리고 이미지를 왼쪽부터 넣는다(⇧6 전/후). ⌘Z 로 이전 상태로 돌아갈 수 있다.
+    /// 기본 두 칸으로 되돌리고 이미지를 왼쪽부터 넣는다(⌥6 전/후). ⌘Z 로 이전 상태로 돌아갈 수 있다.
     func replaceAll(with imgs: [CGImage]) {
         pushUndo()
         layout = PaneLayout()

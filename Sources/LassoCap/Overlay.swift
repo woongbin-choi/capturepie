@@ -18,7 +18,7 @@ final class OverlayController {
     var pasteboard: NSPasteboard = .general
     /// 복사한 결과를 남길 기록(테스트에서는 따로 만든 것을 쓴다)
     var history: CaptureHistory? = .shared
-    /// 복사가 끝나고 오버레이가 닫힌 뒤 불린다 (⇧6 전/후 비교에서 합치기 창을 열 때)
+    /// 복사가 끝나고 오버레이가 닫힌 뒤 불린다 (⌥6 전/후 비교에서 합치기 창을 열 때)
     var onCopied: ((CGImage) -> Void)?
     /// 테스트용: 화면 없이 뷰를 직접 붙일 때
     func attachForTesting(_ view: OverlayView) { views.append(view); view.controller = self }
@@ -108,7 +108,7 @@ final class OverlayController {
         NSCursor.crosshair.set()
     }
 
-    /// 지난번 영역을 미리 잡아 둔 상태로 시작한다(⇧6). 그 화면이 없으면 false.
+    /// 지난번 영역을 미리 잡아 둔 상태로 시작한다(⌥6). 그 화면이 없으면 false.
     @discardableResult
     func preselect(_ region: CaptureRegion, note: String? = nil) -> Bool {
         guard let idx = views.firstIndex(where: { $0.displayID == region.displayID }) else { return false }
@@ -197,7 +197,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     let scale: CGFloat
     weak var controller: OverlayController?
     var displayID: CGDirectDisplayID = 0
-    /// 힌트 앞에 붙는 안내 (⇧6 전/후 비교 등)
+    /// 힌트 앞에 붙는 안내 (⌥6 전/후 비교 등)
     private(set) var note: String?
 
     private enum Phase { case idle, selecting, annotating, stroking }
@@ -212,7 +212,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     private var points: [CGPoint] = []
     private var constrained = false
     private var spaceHeld = false
-    /// 캡처 단축키(⇧1 등)를 누른 손이 아직 ⇧ 를 떼지 않았으면 비율 고정으로 오인하지 않는다.
+    /// ⇧ 가 든 캡처 단축키(사용자 지정 ⇧1 등)를 누른 손이 아직 ⇧ 를 떼지 않았으면 비율 고정으로 오인하지 않는다.
     var shiftReleasedSinceOpen = !NSEvent.modifierFlags.contains(.shift)
     /// 직전 클릭이 선을 긋지 않은 '그냥 클릭'이었는지 (더블클릭 판정용)
     private var lastUpWasTap = false

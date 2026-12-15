@@ -86,7 +86,7 @@ struct KeyCombo: Codable, Equatable {
         return m
     }
 
-    /// 수정키를 뺀 키 자체의 표시 이름 (⇧1 이 "!" 로 보이지 않게).
+    /// 수정키를 뺀 키 자체의 표시 이름 (⇧1 이 "!", ⌥1 이 "¡" 로 보이지 않게).
     static func label(for event: NSEvent) -> String {
         let special: [UInt16: String] = [
             49: "Space", 36: "↩", 76: "⌤", 48: "⇥", 51: "⌫", 117: "⌦", 53: "⎋",
@@ -121,24 +121,43 @@ final class Settings {
     static let shared = Settings()
     private let d = UserDefaults.standard
 
-    /// 기본값: ⇧1 전체 화면 · ⇧2 사각형 · ⇧3 원 · ⇧4 자유형
+    /// 기본값: ⌥1 전체 화면 · ⌥2 사각형 · ⌥3 원 · ⌥4 자유형 · ⌥5 합치기 · ⌥6 전/후 비교.
+    /// ⌥(윈도우 배열 키보드의 Alt)+숫자는 거의 안 쓰는 특수문자(¡ ™ £ ¢ ∞ §)만 막는다.
     static let defaultHotkeys: [ShapeKind: KeyCombo] = [
-        .fullscreen: KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(shiftKey), keyLabel: "1"),
-        .rectangle: KeyCombo(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(shiftKey), keyLabel: "2"),
-        .ellipse: KeyCombo(keyCode: UInt32(kVK_ANSI_3), modifiers: UInt32(shiftKey), keyLabel: "3"),
-        .freeform: KeyCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(shiftKey), keyLabel: "4"),
-        .combine: KeyCombo(keyCode: UInt32(kVK_ANSI_5), modifiers: UInt32(shiftKey), keyLabel: "5"),
-        .recapture: KeyCombo(keyCode: UInt32(kVK_ANSI_6), modifiers: UInt32(shiftKey), keyLabel: "6"),
+        .fullscreen: KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(optionKey), keyLabel: "1"),
+        .rectangle: KeyCombo(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(optionKey), keyLabel: "2"),
+        .ellipse: KeyCombo(keyCode: UInt32(kVK_ANSI_3), modifiers: UInt32(optionKey), keyLabel: "3"),
+        .freeform: KeyCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(optionKey), keyLabel: "4"),
+        .combine: KeyCombo(keyCode: UInt32(kVK_ANSI_5), modifiers: UInt32(optionKey), keyLabel: "5"),
+        .recapture: KeyCombo(keyCode: UInt32(kVK_ANSI_6), modifiers: UInt32(optionKey), keyLabel: "6"),
     ]
 
-    /// 저장된 단축키 형식 버전. 0.1.0(사각형=⇧1, 삼각형 있음)에서 저장한 값은 새 배치와 겹치므로 초기화한다.
-    private static let hotkeysVersion = 2
+    /// 저장된 단축키 형식 버전.
+    /// 1 이하: 0.1.0(사각형=⇧1, 삼각형 있음) 배치라 새 배치와 겹치므로 통째로 지운다.
+    /// 2: ⇧1~6 이 기본값이던 시절. 기본값 그대로인 항목만 지워 ⌥1~6 을 따르게 하고, 직접 바꾼 건 둔다.
+    private static let hotkeysVersion = 3
+
+    /// v2 저장값에서 옛 기본값(⇧ + 그 모양의 숫자)과 같은 항목만 뺀다.
+    static func migrateV2toV3(saved: [String: KeyCombo]) -> [String: KeyCombo] {
+        let digitKeys: [UInt32] = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6].map { UInt32($0) }
+        return saved.filter { key, combo in
+            guard let kind = ShapeKind(rawValue: key), kind.digit <= digitKeys.count else { return true }
+            let old = KeyCombo(keyCode: digitKeys[kind.digit - 1], modifiers: UInt32(shiftKey), keyLabel: "")
+            return !combo.sameKeys(as: old)
+        }
+    }
 
     private init() {
-        if d.integer(forKey: "hotkeysVersion") < Settings.hotkeysVersion {
+        let version = d.integer(forKey: "hotkeysVersion")
+        if version < 2 {
             d.removeObject(forKey: "hotkeys")
-            d.set(Settings.hotkeysVersion, forKey: "hotkeysVersion")
+        } else if version == 2, let data = d.data(forKey: "hotkeys"),
+                  let saved = try? JSONDecoder().decode([String: KeyCombo].self, from: data) {
+            let kept = Settings.migrateV2toV3(saved: saved)
+            if kept.isEmpty { d.removeObject(forKey: "hotkeys") }
+            else { d.set(try? JSONEncoder().encode(kept), forKey: "hotkeys") }
         }
+        if version < Settings.hotkeysVersion { d.set(Settings.hotkeysVersion, forKey: "hotkeysVersion") }
     }
 
     var hotkeys: [ShapeKind: KeyCombo] {

@@ -113,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.startCapture(kind) }
     }
 
-    // 메뉴가 열려 있을 때 누른 단축키: 글자가 아니라 키 위치·수정키로 맞춘다(⇧1 이 "!" 로 들어와도 맞게).
+    // 메뉴가 열려 있을 때 누른 단축키: 글자가 아니라 키 위치·수정키로 맞춘다(⇧1 이 "!", ⌥1 이 "¡" 로 들어와도 맞게).
     private var menuKeyKind: ShapeKind?
 
     func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent,
@@ -370,13 +370,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// ⇧6: 마지막에 잡은 영역을 지금 화면에서 다시 잡아 둔 채 오버레이를 연다.
+    /// ⌥6: 마지막에 잡은 영역을 지금 화면에서 다시 잡아 둔 채 오버레이를 연다.
     /// 강조하고 Enter 하면 이전 캡처(왼쪽)와 이번 캡처(오른쪽)를 합치기 창에 넣는다.
     private func recapture() {
         if overlay != nil { return }
         guard let region = CaptureHistory.shared.lastRegion,
               let before = CaptureHistory.shared.lastRegionRecord?.image else {
-            CopyToast.show(title: "다시 찍을 영역이 없습니다", detail: "먼저 ⇧1~4 로 캡처해 주세요",
+            let keys = [ShapeKind.rectangle, .ellipse, .freeform].compactMap { Settings.shared.hotkeys[$0]?.display }
+            let detail = keys.isEmpty ? "먼저 사각형·원·자유형으로 캡처해 주세요" : "먼저 \(keys.joined(separator: " · ")) 로 캡처해 주세요"
+            CopyToast.show(title: "다시 찍을 영역이 없습니다", detail: detail,
                            duration: 2.2, symbol: "arrow.counterclockwise")
             return
         }

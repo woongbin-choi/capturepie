@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// 클릭 후 원하는 조합을 직접 누르면 저장되는 단축키 녹화 버튼.
 final class ShortcutRecorder: NSButton {
@@ -75,6 +76,8 @@ final class ShortcutRecorder: NSButton {
 
 final class SettingsWindowController: NSWindowController {
     private var recorders: [ShortcutRecorder] = []
+    /// ⇧+숫자 조합을 쓸 때만 보이는 안내
+    private var shiftDigitNote: NSTextField?
     private let onChange: () -> Void
 
     /// 시스템이나 흔한 앱이 쓰는 조합. 고르면 경고한다.
@@ -113,7 +116,7 @@ final class SettingsWindowController: NSWindowController {
             rec.combo = hotkeys[kind]
             rec.onRecord = { [weak self] combo in self?.accept(combo, for: kind) ?? false }
             rec.onRecordingChanged = { [weak self] isRecording in
-                // 녹화 중에는 전역 단축키를 내려야 ⇧1 같은 조합이 이 창까지 온다.
+                // 녹화 중에는 전역 단축키를 내려야 ⌥1 같은 조합이 이 창까지 온다.
                 if isRecording { HotkeyManager.shared.unregisterAll() } else { self?.onChange() }
             }
             recorders.append(rec)
@@ -123,7 +126,7 @@ final class SettingsWindowController: NSWindowController {
         grid.rowSpacing = 10
         grid.columnSpacing = 16
 
-        let reset = NSButton(title: "기본값(⇧1~6)으로 되돌리기", target: self, action: #selector(resetDefaults))
+        let reset = NSButton(title: "기본값(⌥1~6)으로 되돌리기", target: self, action: #selector(resetDefaults))
         reset.bezelStyle = .rounded
         let quit = NSButton(title: "LassoCap 종료", target: NSApp, action: #selector(NSApplication.terminate(_:)))
         quit.bezelStyle = .rounded
@@ -134,6 +137,8 @@ final class SettingsWindowController: NSWindowController {
             "⇧+숫자 조합을 쓰는 동안에는 다른 앱에서 그 기호(! @ # $ % ^)를 입력할 수 없습니다. 메뉴바의 '단축키 일시정지'로 잠시 끄거나 여기서 조합을 바꾸세요.")
         note.font = .systemFont(ofSize: 11)
         note.textColor = .secondaryLabelColor
+        shiftDigitNote = note
+        refreshShiftDigitNote()
         let reopen = NSTextField(wrappingLabelWithString:
             "메뉴바에 아이콘이 안 보이면(노치에 가려졌거나 시스템 설정 → 메뉴 막대에서 꺼진 경우) Applications 에서 LassoCap 을 한 번 더 열면 이 창이 뜹니다.")
         reopen.font = .systemFont(ofSize: 11)
@@ -250,13 +255,25 @@ final class SettingsWindowController: NSWindowController {
         }
         hotkeys[kind] = combo
         Settings.shared.hotkeys = hotkeys
+        refreshShiftDigitNote()
         return true
+    }
+
+    /// 지금 단축키 중에 ⇧+숫자(기호 입력을 막는 조합)가 있을 때만 안내를 보인다.
+    private func refreshShiftDigitNote() {
+        let digitKeys: Set<UInt32> = Set([kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
+                                          kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9].map { UInt32($0) })
+        let usesShiftDigit = Settings.shared.hotkeys.values.contains {
+            $0.modifiers == UInt32(shiftKey) && digitKeys.contains($0.keyCode)
+        }
+        shiftDigitNote?.isHidden = !usesShiftDigit
     }
 
     @objc private func resetDefaults() {
         Settings.shared.resetHotkeys()
         let hotkeys = Settings.shared.hotkeys
         recorders.forEach { $0.stop(); $0.combo = hotkeys[$0.kind] }
+        refreshShiftDigitNote()
         onChange()
     }
 

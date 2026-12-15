@@ -6,7 +6,7 @@ extension NSScreen {
     }
 }
 
-/// 마지막으로 잡은 영역 (⇧6 같은 영역 다시 캡처용). 좌표는 그 화면의 point(좌하단 원점).
+/// 마지막으로 잡은 영역 (⌥6 같은 영역 다시 캡처용). 좌표는 그 화면의 point(좌하단 원점).
 struct CaptureRegion {
     let displayID: CGDirectDisplayID
     let path: CGPath
@@ -35,7 +35,7 @@ final class CaptureHistory {
 
     private(set) var items: [CaptureRecord] = []   // 최신이 앞
     private(set) var lastRegion: CaptureRegion?
-    /// lastRegion 으로 찍은 결과(⇧6 의 '전' 이미지)
+    /// lastRegion 으로 찍은 결과(⌥6 의 '전' 이미지)
     private(set) var lastRegionRecord: CaptureRecord?
 
     init() {}
