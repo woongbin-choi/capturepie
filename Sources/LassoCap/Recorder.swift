@@ -130,6 +130,7 @@ final class RecorderController {
         bar.glassFrame = { [weak self] in self?.glass.frame ?? .zero }
         bar.onRecord = { [weak self] in self?.onRecordButton?() }
         bar.onClose = { [weak self] in self?.close() }
+        glassView.onClose = { [weak self] in self?.close() }
         for p in [glass, control] { p.onEscape = { [weak self] in self?.close() } }
         // 목록에서 끌어 다른 앱에 놓는 동안 틀이 그 앱을 가리면 놓을 수 없다
         list.onDragging = { [weak self] on in
@@ -211,11 +212,32 @@ final class RecorderController {
 final class RecorderGlassView: NSView {
     /// 끌기 시작할 때의 틀 자리, 잡은 가장자리, 움직인 거리
     var onDrag: ((CGRect, RecorderLayout.Edges, CGSize) -> Void)?
-    var recording = false { didSet { needsDisplay = true; window?.invalidateCursorRects(for: self) } }
+    var onClose: (() -> Void)?
+    var recording = false {
+        didSet { closeButton.isHidden = recording; needsDisplay = true; window?.invalidateCursorRects(for: self) }
+    }
+    let closeButton = RecorderCloseButton(badge: true)
     private var dragStart: (mouse: CGPoint, frame: CGRect, edges: RecorderLayout.Edges)?
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        closeButton.target = self
+        closeButton.action = #selector(closeTapped)
+        addSubview(closeButton)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func closeTapped() { onClose?() }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); needsDisplay = true }
+    override func setFrameSize(_ s: NSSize) {
+        super.setFrameSize(s)
+        // 오른쪽 위. 크기 조절 손잡이(grip)를 가리지 않게 안쪽에 둔다.
+        let d: CGFloat = 28, m = RecorderLayout.grip
+        closeButton.frame = CGRect(x: s.width - m - d, y: s.height - m - d, width: d, height: d)
+        needsDisplay = true
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill()
@@ -254,7 +276,11 @@ final class RecorderGlassView: NSView {
     override func resetCursorRects() {
         guard !recording else { return }
         let g = RecorderLayout.grip, b = bounds
-        addCursorRect(b.insetBy(dx: g, dy: g), cursor: .openHand)
+        // 닫기 버튼 자리는 빼고 손 모양
+        let x = closeButton.frame
+        addCursorRect(CGRect(x: g, y: g, width: b.width - 2 * g, height: x.minY - g), cursor: .openHand)
+        addCursorRect(CGRect(x: g, y: x.minY, width: x.minX - g, height: x.height), cursor: .openHand)
+        addCursorRect(x, cursor: .pointingHand)
         for r in [CGRect(x: 0, y: g, width: g, height: b.height - 2 * g), CGRect(x: b.maxX - g, y: g, width: g, height: b.height - 2 * g)] {
             addCursorRect(r, cursor: .resizeLeftRight)
         }
@@ -296,17 +322,12 @@ final class RecorderBarView: NSView {
     var clock = "0:00" { didSet { refresh() } }
     var hotkey: String? { didSet { refresh() } }
     let recordButton = RecordButton()
-    let closeButton = NSButton()
+    let closeButton = RecorderCloseButton(badge: false)
     private let label = NSTextField(labelWithString: "")
     private var dragStart: (mouse: CGPoint, frame: CGRect)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        closeButton.isBordered = false
-        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "닫기")?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
-        closeButton.contentTintColor = NSColor(white: 0.75, alpha: 1)
-        closeButton.toolTip = "닫기 (ESC)"
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
         recordButton.target = self
@@ -357,6 +378,43 @@ final class RecorderBarView: NSView {
         onDrag?(s.frame, CGSize(width: m.x - s.mouse.x, height: m.y - s.mouse.y))
     }
     override func mouseUp(with event: NSEvent) { dragStart = nil }
+}
+
+/// 닫기(X). badge 면 어떤 화면 위에서도 보이게 어두운 동그라미를 깐다.
+final class RecorderCloseButton: NSButton {
+    private let badge: Bool
+
+    init(badge: Bool) {
+        self.badge = badge
+        super.init(frame: .zero)
+        isBordered = false
+        title = ""
+        toolTip = "닫기 (ESC)"
+        setAccessibilityLabel("닫기")
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if badge {
+            let r = bounds.insetBy(dx: 1, dy: 1)
+            NSColor(white: isHighlighted ? 0.3 : 0.07, alpha: 0.9).setFill()
+            NSBezierPath(ovalIn: r).fill()
+            let ring = NSBezierPath(ovalIn: r)
+            ring.lineWidth = 1.5
+            NSColor.white.setStroke()
+            ring.stroke()
+        }
+        let x = NSBezierPath(), k: CGFloat = 4.5, cx = bounds.midX, cy = bounds.midY
+        x.move(to: CGPoint(x: cx - k, y: cy - k)); x.line(to: CGPoint(x: cx + k, y: cy + k))
+        x.move(to: CGPoint(x: cx - k, y: cy + k)); x.line(to: CGPoint(x: cx + k, y: cy - k))
+        x.lineWidth = 2
+        x.lineCapStyle = .round
+        NSColor(white: 1, alpha: isHighlighted ? 0.6 : 1).setStroke()
+        x.stroke()
+    }
 }
 
 /// 흰 테두리 안의 빨간 동그라미(녹화) / 빨간 네모(멈춤)

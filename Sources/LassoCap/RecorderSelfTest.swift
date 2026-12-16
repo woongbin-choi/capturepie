@@ -78,22 +78,34 @@ enum RecorderSelfTest {
         check("녹화 영역 = 틀 자리(화면 안 좌표)",
               region?.rect == start.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY) && region?.screen == screen)
         check("버튼 막대가 틀 바로 아래에 붙음", abs(rc.control.frame.maxY - start.minY) < 1)
+        let xb = rc.glassView.closeButton
+        let corner = RecorderLayout.edges(at: CGPoint(x: xb.frame.maxX - 1, y: xb.frame.maxY - 1), in: rc.glassView.bounds.size)
+        check("틀 오른쪽 위 닫기 버튼이 클릭을 받고 크기 조절 자리는 비켜남",
+              rc.glassView.hitTest(CGPoint(x: xb.frame.midX, y: xb.frame.midY)) === xb && corner.isEmpty
+              && xb.frame.maxX > rc.glassView.bounds.maxX - 20 && xb.frame.maxY > rc.glassView.bounds.maxY - 20)
         var pressed = 0
         rc.onRecordButton = { pressed += 1 }
         rc.bar.recordButton.performClick(nil)
         check("빨간 버튼이 녹화를 부름", pressed == 1)
         rc.setRecording(true)
         rc.setClock("0:07")
-        let locked = rc.glass.ignoresMouseEvents && rc.list.isHidden && rc.bar.closeButton.isHidden
+        let locked = rc.glass.ignoresMouseEvents && rc.list.isHidden && rc.bar.closeButton.isHidden && xb.isHidden
             && rc.control.frame.height == RecorderController.barHeight && abs(rc.control.frame.maxY - start.minY) < 1
         check("녹화 중: 틀은 마우스 통과, 목록·닫기 숨김", locked)
         save(rc, outDir, "recorder-recording.png")
         rc.setRecording(false)
-        check("멈추면 원래대로", !rc.glass.ignoresMouseEvents && !rc.list.isHidden && rc.glass.frame == start)
+        check("멈추면 원래대로", !xb.isHidden && !rc.glass.ignoresMouseEvents && !rc.list.isHidden && rc.glass.frame == start)
         rc.list.onDragging?(true)
         let through = rc.glass.ignoresMouseEvents && rc.glass.alphaValue == 0
         rc.list.onDragging?(false)
         check("목록에서 끄는 동안만 틀이 비켜남", through && !rc.glass.ignoresMouseEvents && rc.glass.alphaValue == 1)
+
+        rc.glass.orderFrontRegardless(); rc.control.orderFrontRegardless()
+        let shown = rc.isVisible
+        xb.performClick(nil)
+        check("닫기 버튼을 누르면 녹화 창이 닫힘", shown && !rc.glass.isVisible && !rc.control.isVisible)
+        rc.setGlassFrame(CGRect(origin: start.origin, size: RecorderLayout.minGlass))
+        save(rc, outDir, "recorder-min.png")
 
         // 틀을 화면 가득 키우면 버튼 막대가 틀과 겹친다
         rc.setGlassFrame(v)
