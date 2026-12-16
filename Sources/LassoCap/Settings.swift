@@ -58,7 +58,7 @@ enum ShapeKind: String, CaseIterable, Codable {
         }
     }
 
-    /// 메뉴·설정 창에 쓰는 이름
+    /// 설정 창·안내에 쓰는 이름
     var menuTitle: String { isCaptureShape ? "\(title) 캡처" : title }
 
     /// 오버레이에서 숫자로 고를 수 있는 캡처 모양인지
@@ -85,25 +85,6 @@ struct KeyCombo: Codable, Equatable {
         if modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
         if modifiers & UInt32(cmdKey) != 0 { s += "⌘" }
         return s + keyLabel
-    }
-
-    /// 메뉴 항목의 진짜 단축키(keyEquivalent)로 쓸 글자와 수정키. 메뉴가 열려 있는 동안 이 키로 항목을 고른다.
-    /// F 키·영문·숫자만 지원하고, 그 밖의 키는 nil(제목 옆 글자로만 표시).
-    var menuKeyEquivalent: (key: String, modifiers: NSEvent.ModifierFlags)? {
-        let fKeys: [UInt32: Int] = [122: 1, 120: 2, 99: 3, 118: 4, 96: 5, 97: 6, 98: 7, 100: 8, 101: 9, 109: 10, 103: 11, 111: 12]
-        var key: String?
-        if let n = fKeys[keyCode], let scalar = UnicodeScalar(NSF1FunctionKey + n - 1) {
-            key = String(Character(scalar))
-        } else if keyLabel.count == 1, keyLabel.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.alphanumerics.contains($0) }) {
-            key = keyLabel.lowercased()
-        }
-        guard let key else { return nil }
-        var flags: NSEvent.ModifierFlags = []
-        if modifiers & UInt32(cmdKey) != 0 { flags.insert(.command) }
-        if modifiers & UInt32(shiftKey) != 0 { flags.insert(.shift) }
-        if modifiers & UInt32(optionKey) != 0 { flags.insert(.option) }
-        if modifiers & UInt32(controlKey) != 0 { flags.insert(.control) }
-        return (key, flags)
     }
 
     /// 이 키 입력이 이 단축키인지 (키 위치·수정키 기준)

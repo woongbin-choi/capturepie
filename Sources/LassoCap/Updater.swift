@@ -41,6 +41,7 @@ final class Updater {
     static let shared = Updater()
     static let changed = Notification.Name("LassoCapUpdaterChanged")
     nonisolated static let latestAPI = URL(string: "https://api.github.com/repos/woongbin-choi/lassocap/releases/latest")!
+    nonisolated static let releasesPage = URL(string: "https://github.com/woongbin-choi/lassocap/releases")!
     nonisolated static let bundleID = "com.lassocap.app"
 
     enum State: Equatable {

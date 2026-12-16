@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: 메뉴
 
     /// 메뉴가 열려 있는 동안 전역 단축키는 메뉴가 닫힐 때까지 전달되지 않는다.
-    /// 그래서 열려 있는 동안은 풀어 두고, 메뉴 항목의 단축키가 대신 받게 한다.
+    /// 그래서 열려 있는 동안은 풀어 두고, 메뉴가 키를 직접 받게 한다(menuHasKeyEquivalent).
     func menuWillOpen(_ menu: NSMenu) {
         HotkeyManager.shared.unregisterAll()
     }
@@ -64,8 +64,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             up.target = self
             up.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)
             menu.addItem(up)
-            menu.addItem(.separator())
         }
+        // 지금 버전을 함께 보여 줘 업데이트가 됐는지 바로 알 수 있다
+        let notes = NSMenuItem(title: "업데이트 내역 (\(Updater.shared.currentVersion))…", action: #selector(openReleaseNotes), keyEquivalent: "")
+        notes.target = self
+        notes.image = NSImage(systemSymbolName: "list.bullet.rectangle", accessibilityDescription: nil)
+        menu.addItem(notes)
+        menu.addItem(.separator())
         if ScreenRecorder.shared.isRecording {
             let elapsed = Date().timeIntervalSince(ScreenRecorder.shared.startDate ?? Date())
             let stop = NSMenuItem(title: "녹화 멈추고 복사 (\(RecordGeometry.clock(elapsed)))", action: #selector(stopRecordingFromMenu),
@@ -75,47 +80,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(stop)
             menu.addItem(.separator())
         }
-        let hotkeys = Settings.shared.hotkeys
-        let paused = Settings.shared.hotkeysPaused
-        for kind in ShapeKind.allCases {
-            // 단축키를 메뉴 항목의 진짜 단축키로 단다. 메뉴가 열려 있는 동안에는 전역 단축키를 잠시 풀어
-            // (menuWillOpen) 같은 키를 누르면 메뉴가 닫히고 바로 캡처가 시작된다.
-            let equiv = paused ? nil : hotkeys[kind]?.menuKeyEquivalent
-            let keyText = paused || equiv != nil ? "" : "   \(hotkeys[kind]?.display ?? "")"
-            let name = kind == .record && ScreenRecorder.shared.isRecording ? "화면 녹화 멈추기" : kind.menuTitle
-            let item = NSMenuItem(title: "\(name)\(keyText)", action: #selector(captureFromMenu(_:)),
-                                  keyEquivalent: equiv?.key ?? "")
-            if let equiv { item.keyEquivalentModifierMask = equiv.modifiers }
-            item.target = self
-            item.tag = kind.digit
-            item.image = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)
-            menu.addItem(item)
-        }
         menu.addItem(historyMenuItem())
-        menu.addItem(.separator())
         let pause = NSMenuItem(title: "단축키 일시정지", action: #selector(togglePause), keyEquivalent: "")
         pause.target = self
-        pause.state = paused ? .on : .off
+        pause.state = Settings.shared.hotkeysPaused ? .on : .off
+        pause.image = NSImage(systemSymbolName: "pause.circle", accessibilityDescription: nil)
         menu.addItem(pause)
-        menu.addItem(.separator())
         let settings = NSMenuItem(title: "설정…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
+        settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         menu.addItem(settings)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "LassoCap 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        menu.addItem(.separator())
-        // 누를 수 없는 회색 줄. 업데이트가 됐는지 눈으로 바로 확인하는 용도.
-        let version = NSMenuItem(title: "LassoCap \(Updater.shared.currentVersion)", action: nil, keyEquivalent: "")
-        version.isEnabled = false
-        menu.addItem(version)
     }
 
-    @objc private func captureFromMenu(_ sender: NSMenuItem) {
-        guard let kind = ShapeKind.fromDigit(sender.tag) else { return }
-        startCaptureAfterMenu(kind)
-    }
+    @objc private func openReleaseNotes() { NSWorkspace.shared.open(Updater.releasesPage) }
 
-    /// 메뉴에서 고른 뒤 캡처. 오버레이를 띄우는 모양은 찍을 때 우리 창(메뉴 포함)을 빼므로 바로 시작하고,
+    /// 메뉴가 열린 채 단축키를 눌렀을 때의 캡처. 오버레이를 띄우는 모양은 찍을 때 우리 창(메뉴 포함)을 빼므로 바로 시작하고,
     /// 오버레이 없이 바로 찍는 전체 화면만 메뉴가 사라진 뒤 찍히도록 살짝 늦춘다.
     private func startCaptureAfterMenu(_ kind: ShapeKind) {
         let delay = kind == .fullscreen ? 0.25 : 0.0

@@ -1,11 +1,10 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// 메뉴가 열린 동안 단축키를 메뉴 항목이 받도록 단 keyEquivalent 가 실제 키 입력과 맞는지 확인.
+/// 메뉴가 열린 동안 단축키를 메뉴가 받을 때 실제 키 입력과 맞는지 확인.
 enum MenuKeySelfTest {
     private final class Sink: NSObject {
         var hits: [Int] = []
-        @objc func hit(_ sender: NSMenuItem) { hits.append(sender.tag) }
     }
 
     static func run() -> Int {
@@ -17,15 +16,9 @@ enum MenuKeySelfTest {
         let shiftF2 = KeyCombo(keyCode: UInt32(kVK_F2), modifiers: UInt32(shiftKey), keyLabel: "F2")
         let shift1 = KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(shiftKey), keyLabel: "1")
         let cmdShiftA = KeyCombo(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(cmdKey | shiftKey), keyLabel: "A")
-        let space = KeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(shiftKey), keyLabel: "Space")
         let f2 = String(Character(UnicodeScalar(NSF2FunctionKey)!))
-        check("⇧F2 → F2 글자+⇧", shiftF2.menuKeyEquivalent.map { $0.key == f2 && $0.modifiers == [.shift] } ?? false)
-        check("⇧1 → 1+⇧", shift1.menuKeyEquivalent.map { $0.key == "1" && $0.modifiers == [.shift] } ?? false)
-        check("⌘⇧A → a+⌘⇧", cmdShiftA.menuKeyEquivalent.map { $0.key == "a" && $0.modifiers == [.command, .shift] } ?? false)
-        check("Space 는 단축키로 안 닮(제목 글자로 표시)", space.menuKeyEquivalent == nil)
         let opt1 = KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(optionKey), keyLabel: "1")
-        check("⌥1 → 1+⌥, 표시 ⌥1", opt1.menuKeyEquivalent.map { $0.key == "1" && $0.modifiers == [.option] } ?? false
-              && opt1.display == "⌥1")
+        check("⌥1 표시", opt1.display == "⌥1")
 
         // 기본값: ⌥1~8 (모양 순서대로)
         let defaults = Settings.defaultHotkeys
@@ -45,33 +38,12 @@ enum MenuKeySelfTest {
               Set(kept.keys) == [ShapeKind.rectangle.rawValue, ShapeKind.freeform.rawValue]
               && kept[ShapeKind.rectangle.rawValue] == cmdShiftA)
 
-        // 실제 키 이벤트로 메뉴 항목이 골라지는지 (AppKit 의 keyEquivalent 비교)
         let sink = Sink()
         let menu = NSMenu()
-        for (tag, combo) in [(2, shiftF2), (1, shift1), (3, cmdShiftA)] {
-            let e = combo.menuKeyEquivalent!
-            let item = NSMenuItem(title: "t\(tag)", action: #selector(Sink.hit(_:)), keyEquivalent: e.key)
-            item.keyEquivalentModifierMask = e.modifiers
-            item.target = sink
-            item.tag = tag
-            menu.addItem(item)
-        }
-        func press(_ chars: String, _ plain: String, _ code: Int, _ flags: NSEvent.ModifierFlags) -> Bool {
-            let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
-                                      context: nil, characters: chars, charactersIgnoringModifiers: plain,
-                                      isARepeat: false, keyCode: UInt16(code))!
-            return menu.performKeyEquivalent(with: ev)
-        }
-        sink.hits = []
-        check("⇧F2 누르면 그 항목", press(f2, f2, kVK_F2, [.shift, .function]) && sink.hits == [2])
-        // ⇧1·⌘⇧A 는 AppKit 글자 비교로는 안 맞는다 → 아래 대리자(키 위치 비교)로 받는다
-        sink.hits = []
-        check("⇧ 없이 F2 는 안 골라짐", !press(f2, f2, kVK_F2, [.function]) && sink.hits.isEmpty)
-
+        menu.addItem(NSMenuItem(title: "t", action: nil, keyEquivalent: ""))
         // 키 위치(keyCode)로 고르는 메뉴 대리자: 글자 비교로는 ⇧1 이 "!" 라 안 맞는 문제를 피한다
         let picker = MenuKeyPicker(combos: [1: shift1, 2: shiftF2, 3: cmdShiftA, 4: opt1]) { sink.hits.append($0) }
         menu.delegate = picker
-        for item in menu.items { item.keyEquivalent = "" }   // 글자 비교는 빼고 대리자만으로
         func pressD(_ chars: String, _ code: Int, _ flags: NSEvent.ModifierFlags) -> Bool {
             let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
                                       context: nil, characters: chars, charactersIgnoringModifiers: chars,
@@ -89,6 +61,24 @@ enum MenuKeySelfTest {
         sink.hits = []
         check("대리자: 수정키가 다르면 안 골라짐", !pressD("1", kVK_ANSI_1, []) && sink.hits.isEmpty)
         withExtendedLifetime(picker) {}
+
+        // 트레이 메뉴에는 캡처 항목이 없고, 그래도 메뉴가 열린 채 누른 단축키는 받는다
+        let app = AppDelegate()
+        let tray = NSMenu()
+        tray.delegate = app
+        app.menuNeedsUpdate(tray)
+        let rows = tray.items.filter { !$0.isSeparatorItem }
+        let names = rows.map { String($0.title.prefix { $0 != "(" && $0 != "…" }).trimmingCharacters(in: .whitespaces) }
+        check("트레이 구성 \(names)", names == ["업데이트 내역", "최근 캡처", "단축키 일시정지", "설정", "LassoCap 종료"]
+              && rows.dropLast().allSatisfy { $0.image != nil })
+        if let combo = Settings.shared.hotkeys[.rectangle], !Settings.shared.hotkeysPaused {
+            let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers == UInt32(cmdKey) ? .command : .option,
+                                      timestamp: 0, windowNumber: 0, context: nil, characters: "2", charactersIgnoringModifiers: "2",
+                                      isARepeat: false, keyCode: UInt16(combo.keyCode))!
+            var target: AnyObject?
+            var action: Selector?
+            check("트레이가 열린 채 사각형 단축키를 받음", app.menuHasKeyEquivalent(tray, for: ev, target: &target, action: &action) && action != nil)
+        }
         return failures
     }
 }
