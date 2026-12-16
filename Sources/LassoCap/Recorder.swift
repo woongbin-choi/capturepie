@@ -39,9 +39,14 @@ enum RecorderLayout {
         return best
     }
 
-    /// 버튼 막대는 틀 바로 아래. 화면 아래로 나가면 화면 안쪽으로 올린다(틀과 겹쳐도 영상에는 안 찍힌다).
+    /// 틀 아래에 버튼 막대를 둘 자리가 없는지
+    static func overlaps(glass: CGRect, height: CGFloat, visible: CGRect) -> Bool { glass.minY - height < visible.minY }
+
+    /// 버튼 막대는 틀 바로 아래. 자리가 없으면 화면 안쪽, 틀 위에 겹쳐 둔다(영상에는 안 찍힌다).
+    /// 겹칠 때는 좁혀서 틀의 크기 표시와 모서리 손잡이를 가리지 않는다.
     static func controlFrame(glass: CGRect, height: CGFloat, visible: CGRect) -> CGRect {
-        let w = min(max(glass.width, minControlWidth), visible.width)
+        let wanted = overlaps(glass: glass, height: height, visible: visible) ? min(glass.width - 260, 560) : glass.width
+        let w = min(max(wanted, minControlWidth), visible.width)
         let x = min(max(glass.midX - w / 2, visible.minX), visible.maxX - w)
         let y = min(max(glass.minY - height, visible.minY), visible.maxY - height)
         return CGRect(x: x, y: y, width: w, height: height).integral
@@ -103,6 +108,8 @@ final class RecorderController {
         self.defaults = defaults
         list = ClipListView(folder: folder, pasteboard: pasteboard)
         glass.contentView = glassView
+        // 틀을 누르면 틀이 앞으로 나온다. 겹쳐도 버튼이 가려지지 않게 한 단계 위에 둔다.
+        control.level = NSWindow.Level(rawValue: glass.level.rawValue + 1)
         let root = NSView()
         root.wantsLayer = true
         root.layer?.backgroundColor = NSColor(white: 0.07, alpha: 0.97).cgColor
@@ -166,8 +173,12 @@ final class RecorderController {
         let screens = NSScreen.screens
         let i = RecorderLayout.screenIndex(for: glass.frame, screens: screens.map(\.frame)) ?? 0
         guard screens.indices.contains(i) else { return }
-        control.setFrame(RecorderLayout.controlFrame(glass: glass.frame, height: controlHeight, visible: screens[i].visibleFrame),
-                         display: true)
+        let visible = screens[i].visibleFrame
+        control.setFrame(RecorderLayout.controlFrame(glass: glass.frame, height: controlHeight, visible: visible), display: true)
+        // 틀에 붙어 있으면 아래만, 틀 위에 떠 있으면 네 모서리 모두 둥글게
+        let bottom: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        control.contentView?.layer?.maskedCorners = RecorderLayout.overlaps(glass: glass.frame, height: controlHeight, visible: visible)
+            ? bottom.union([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) : bottom
         let size = control.frame.size
         bar.frame = CGRect(x: 0, y: size.height - Self.barHeight, width: size.width, height: Self.barHeight)
         list.frame = CGRect(x: 0, y: 0, width: size.width, height: ClipListView.height)

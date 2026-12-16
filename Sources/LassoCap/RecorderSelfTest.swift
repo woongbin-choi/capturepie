@@ -30,7 +30,7 @@ enum RecorderSelfTest {
         let below = RecorderLayout.controlFrame(glass: CGRect(x: 100, y: 300, width: 500, height: 300), height: 128, visible: screens[0])
         let full = RecorderLayout.controlFrame(glass: screens[0], height: 128, visible: screens[0])
         check("버튼 막대는 틀 바로 아래, 화면 전체를 덮으면 화면 안쪽",
-              below == CGRect(x: 100, y: 172, width: 500, height: 128) && full == CGRect(x: 0, y: 0, width: 1000, height: 128))
+              below == CGRect(x: 100, y: 172, width: 500, height: 128) && full == CGRect(x: 220, y: 0, width: 560, height: 128))
         let moved = RecorderLayout.initialFrame(saved: CGRect(x: 1200, y: 200, width: 500, height: 300), visible: screens[0], controlHeight: 128)
         check("지난번 자리가 다른 화면이면 같은 크기로 이 화면에",
               moved.size == CGSize(width: 500, height: 300) && screens[0].contains(moved)
@@ -94,6 +94,17 @@ enum RecorderSelfTest {
         let through = rc.glass.ignoresMouseEvents && rc.glass.alphaValue == 0
         rc.list.onDragging?(false)
         check("목록에서 끄는 동안만 틀이 비켜남", through && !rc.glass.ignoresMouseEvents && rc.glass.alphaValue == 1)
+
+        // 틀을 화면 가득 키우면 버튼 막대가 틀과 겹친다
+        rc.setGlassFrame(v)
+        let bar = rc.control.frame
+        check("틀이 커서 겹쳐도 버튼이 틀보다 위, 화면 안, 크기 표시는 안 가림",
+              rc.control.level.rawValue > rc.glass.level.rawValue && v.contains(bar) && bar.maxX < v.maxX - 120)
+        save(rc, outDir, "recorder-full.png")
+        rc.setRecording(true)
+        check("겹친 채 녹화 중에도 멈춤 버튼이 화면 안", v.contains(rc.control.frame)
+              && rc.control.level.rawValue > rc.glass.level.rawValue)
+        rc.setRecording(false)
         rc.list.apply(.failure(CocoaError(.fileReadNoPermission)))
         check("폴더를 못 읽으면 목록이 비고 죽지 않음", rc.list.thumbs.isEmpty)
         return failures
