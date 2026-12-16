@@ -1,12 +1,18 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// 강조 도구(펜·네모·화살표·글자·모자이크·번호)와 창 캡처 검증. 실제 NSEvent 를 넣고, 복사된 PNG 의 픽셀을 확인한다.
+/// 강조 도구와 창 캡처 검증. 실제 NSEvent 를 넣고, 복사된 PNG 의 픽셀을 확인한다.
 enum AnnotationSelfTest {
     static func run(screen: CGImage, size: CGSize, scale: CGFloat, outDir: String) -> Int {
         var failures = 0
         var t: TimeInterval = 9000
         let savedTool = Settings.shared.annotationTool, savedColor = Settings.shared.strokeColorHex
+        let savedText = Settings.shared.textStyle
+        defer { Settings.shared.textStyle = savedText }
+        Settings.shared.textStyle = TextStyle()
+        let savedPattern = Settings.shared.linePattern, savedWeight = Settings.shared.lineWeight
+        defer { Settings.shared.linePattern = savedPattern; Settings.shared.lineWeight = savedWeight }
+        (Settings.shared.linePattern, Settings.shared.lineWeight) = (.solid, .normal)
         defer { Settings.shared.annotationTool = savedTool; Settings.shared.strokeColorHex = savedColor }
         Settings.shared.strokeColorHex = "FF2626"
 
@@ -133,10 +139,10 @@ enum AnnotationSelfTest {
         check("글자: 클릭 → 입력 → Enter 로 확정, 빨간 글자가 결과에 들어감") { v, w, _, pb in
             select(v, w); v.setTool(.text)
             click(v, w, CGPoint(x: 140, y: 150))
-            guard v.textField != nil else { return false }
+            guard v.textBox != nil else { return false }
             v.typeForTesting("확인 필요 OK")
             press(v, w, kVK_Return, "\r")
-            guard v.textField == nil, let s = v.strokes.last, s.tool == .text, s.text == "확인 필요 OK",
+            guard v.textBox == nil, let s = v.strokes.last, s.tool == .text, s.text == "확인 필요 OK",
                   let rep = copied(v, w, pb) else { return false }
             var red = 0
             for x in stride(from: s.rect.minX, to: min(s.rect.maxX, 299), by: 1) {
@@ -150,13 +156,13 @@ enum AnnotationSelfTest {
             select(v, w); v.setTool(.text)
             click(v, w, CGPoint(x: 140, y: 150)); v.typeForTesting("지울 글자")
             press(v, w, kVK_Escape, "\u{1B}")
-            return v.textField == nil && v.strokes.isEmpty && v.selection != nil && pb.data(forType: .png) == nil
+            return v.textBox == nil && v.strokes.isEmpty && v.selection != nil && pb.data(forType: .png) == nil
         }
         check("글자 입력 중 다른 곳 클릭 = 확정") { v, w, _, _ in
             select(v, w); v.setTool(.text)
             click(v, w, CGPoint(x: 140, y: 150)); v.typeForTesting("하나")
             click(v, w, CGPoint(x: 200, y: 120))
-            return v.strokes.count == 1 && v.strokes[0].text == "하나" && v.textField == nil
+            return v.strokes.count == 1 && v.strokes[0].text == "하나" && v.textBox == nil
         }
         check("글자 입력 중 Enter 두 번 = 확정 후 복사") { v, w, _, pb in
             select(v, w); v.setTool(.text)
@@ -165,6 +171,112 @@ enum AnnotationSelfTest {
             let notYet = pb.data(forType: .png) == nil
             press(v, w, kVK_Return, "\r")
             return notYet && pb.data(forType: .png) != nil
+        }
+        check("⇧Enter 는 줄바꿈, Enter 는 확정") { v, w, _, _ in
+            select(v, w); v.setTool(.text)
+            click(v, w, CGPoint(x: 120, y: 180))
+            guard let box = v.textBox else { return false }
+            func enter(_ flags: NSEvent.ModifierFlags) {
+                box.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: w.windowNumber,
+                                                   context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: UInt16(kVK_Return))!)
+            }
+            v.typeForTesting("첫 줄"); box.setSelectedRange(NSRange(location: 3, length: 0))
+            let top = box.frame.maxY
+            enter(.shift)
+            box.insertText("둘째 줄", replacementRange: box.selectedRange())
+            let open = v.textBox != nil && box.string == "첫 줄\n둘째 줄" && box.frame.height == 54
+            enter([])
+            return open && v.textBox == nil && v.strokes.count == 1 && v.strokes[0].text == "첫 줄\n둘째 줄"
+                && v.strokes[0].rect.maxY == top && v.strokes[0].rect.height == 54
+        }
+        check("글자 뒤에 그림자가 없음: 글자색과 배경 사이 색만") { v, w, _, _ in
+            guard let ctx = CGContext(data: nil, width: 120, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            let red = Settings.color(hex: "FF0000")
+            ctx.setFillColor(red); ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 40))
+            Annotations.draw([Annotations.text("그림자", topLeft: CGPoint(x: 10, y: 34), color: red, style: TextStyle())], in: ctx)
+            // 빨간 바탕에 빨간 글자라 다른 색이 하나라도 있으면 그림자다
+            guard let img = ctx.makeImage() else { return false }
+            let rep = NSBitmapImageRep(cgImage: img)
+            for x in 0..<120 { for y in 0..<40 where (rep.colorAt(x: x, y: y)?.greenComponent ?? 1) > 0.02 { return false } }
+            return true
+        }
+        check("막대에서 글꼴·굵기·크기를 눌러 바꾸면 입력 중인 글자에 바로, 다음 캡처에도") { v, w, _, _ in
+            select(v, w); v.setTool(.text)
+            click(v, w, CGPoint(x: 120, y: 160)); v.typeForTesting("모양")
+            func pick(_ want: (TextStyle) -> Bool) {
+                v.cacheDisplay(in: v.bounds, to: v.bitmapImageRepForCachingDisplay(in: v.bounds)!)
+                if let r = v.textStyleRects.first(where: { want($0.style) && $0.style != v.textStyle })?.rect { click(v, w, CGPoint(x: r.midX, y: r.midY)) }
+            }
+            pick { $0.face == .myungjo }; pick { $0.weight == .heavy }; pick { $0.size == 28 }
+            let want = TextStyle(face: .myungjo, weight: .heavy, size: 28)
+            let live = v.textBox?.string == "모양" && v.textStyle == want && Settings.shared.textStyle == want
+                && (v.textBox?.typingAttributes[.font] as? NSFont)?.pointSize == 28
+            press(v, w, kVK_Return, "\r")
+            Settings.shared.textStyle = TextStyle()
+            return live && v.strokes.first?.textStyle == want
+        }
+        check("쓴 글자를 다시 누르면 고치기: 확정·ESC·비우기, ⌘Z") { v, w, _, pb in
+            select(v, w); v.setTool(.text)
+            click(v, w, CGPoint(x: 120, y: 160)); v.typeForTesting("처음"); press(v, w, kVK_Return, "\r")
+            let at = CGPoint(x: v.strokes[0].rect.midX, y: v.strokes[0].rect.midY), top = v.strokes[0].rect.maxY
+            func reopen() { click(v, w, at) }
+            reopen()
+            let opened = v.textBox?.string == "처음" && v.strokes.isEmpty
+            v.typeForTesting("버릴 것"); press(v, w, kVK_Escape, "\u{1B}")
+            let kept = v.strokes.first?.text == "처음"
+            reopen(); v.typeForTesting("고침"); press(v, w, kVK_Return, "\r")
+            let fixed = v.strokes.count == 1 && v.strokes[0].text == "고침" && v.strokes[0].rect.maxY == top
+            reopen(); v.typeForTesting(""); press(v, w, kVK_Return, "\r")
+            let gone = v.strokes.isEmpty
+            press(v, w, kVK_ANSI_Z, "ㅋ", flags: .command); let one = v.strokes.first?.text == "고침"
+            press(v, w, kVK_ANSI_Z, "ㅋ", flags: .command); let two = v.strokes.first?.text == "처음"
+            return opened && kept && fixed && gone && one && two && pb.data(forType: .png) == nil
+        }
+        check("손 도구로 고른 글자도 모양을 바꾸고 ⌘Z 로 되돌림") { v, w, _, _ in
+            select(v, w); v.setTool(.text)
+            click(v, w, CGPoint(x: 120, y: 160)); v.typeForTesting("고르기"); press(v, w, kVK_Return, "\r")
+            let r = v.strokes[0].rect
+            v.setTool(.move); click(v, w, CGPoint(x: r.midX, y: r.midY))
+            v.setTextStyle(TextStyle(face: .gothic, weight: .regular, size: 40))
+            Settings.shared.textStyle = TextStyle()
+            let big = v.strokes[0].rect.height == 54 && v.strokes[0].rect.maxY == r.maxY
+            press(v, w, kVK_ANSI_Z, "ㅋ", flags: .command)
+            return big && v.strokes[0].rect == r
+        }
+        check("입력 칸과 결과 그림의 글자 자리가 같음(눈으로 확인용 저장)") { v, w, _, _ in
+            var same = true
+            for (i, style) in [TextStyle(), TextStyle(face: .myungjo, weight: .bold, size: 28), TextStyle(face: .pen, weight: .heavy, size: 40)].enumerated() {
+                Settings.shared.textStyle = style
+                let v2 = OverlayView(frame: v.bounds, image: screen, scale: scale, shape: .rectangle)
+                w.contentView = v2
+                v2.preselect(CGPath(rect: CGRect(x: 100, y: 100, width: 400, height: 200), transform: nil), shape: .rectangle)
+                v2.setTool(.text)
+                click(v2, w, CGPoint(x: 130, y: 250)); v2.typeForTesting("여러 줄도\n됩니다 OK")
+                v2.textBox?.insertionPointColor = .clear
+                func inked() -> CGRect {
+                    guard let bmp = v2.bitmapImageRepForCachingDisplay(in: v2.bounds) else { return .null }
+                    v2.cacheDisplay(in: v2.bounds, to: bmp)
+                    let name = "annotate-text-\(i)-\(v2.textBox == nil ? "done" : "typing").png"
+                    try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: (outDir as NSString).appendingPathComponent(name)))
+                    let k = CGFloat(bmp.pixelsWide) / v2.bounds.width
+                    var box = CGRect.null
+                    for x in Int(105 * k)..<Int(495 * k) { for y in Int((v2.bounds.height - 295) * k)..<Int((v2.bounds.height - 105) * k) {
+                        guard let c = bmp.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent > 0.8, c.greenComponent < 0.35 else { continue }
+                        box = box.union(CGRect(x: CGFloat(x) / k, y: CGFloat(y) / k, width: 1 / k, height: 1 / k))
+                    } }
+                    return box
+                }
+                let typing = inked()
+                v2.commitText()
+                let done = inked()
+                if typing.isNull || abs(typing.minX - done.minX) > 1 || abs(typing.minY - done.minY) > 1 || abs(typing.maxX - done.maxX) > 1 || abs(typing.maxY - done.maxY) > 1 {
+                    print("      \(style): \(typing) ≠ \(done)")
+                    same = false
+                }
+            }
+            Settings.shared.textStyle = TextStyle()
+            return same
         }
         check("글자 도구에서 빈 곳 더블클릭 = 복사") { v, w, _, pb in
             select(v, w); v.setTool(.text)
@@ -263,6 +375,119 @@ enum AnnotationSelfTest {
         check("손 도구는 다음 캡처에 기억하지 않음") { v, w, _, _ in
             select(v, w); v.setTool(.arrow); v.setTool(.move)
             return Settings.shared.annotationTool == .arrow
+        }
+        // MARK: 선·동그라미·형광펜과 선 종류
+        check("A S D(한글 ㅁㄴㅇ)로 선·동그라미·형광펜") { v, w, _, _ in
+            select(v, w)
+            var seen: [AnnotationTool] = []
+            for (code, ch) in [(kVK_ANSI_A, "ㅁ"), (kVK_ANSI_S, "ㄴ"), (kVK_ANSI_D, "ㅇ")] { press(v, w, code, ch); seen.append(v.tool) }
+            return seen == [.line, .ellipse, .highlighter]
+        }
+        check("선: 머리 없이 양 끝까지, ⇧ 는 45° 맞춤") { v, w, _, pb in
+            select(v, w); v.setTool(.line)
+            drag(v, w, CGPoint(x: 130, y: 150), CGPoint(x: 270, y: 158), flags: .shift)
+            guard let s = v.strokes.first, s.head == nil, abs(s.path.boundingBoxOfPath.height) < 0.01, let rep = copied(v, w, pb) else { return false }
+            return isRed(pixel(rep, CGPoint(x: 131, y: 150))) && isRed(pixel(rep, CGPoint(x: 268, y: 150)))
+                && !isRed(pixel(rep, CGPoint(x: 262, y: 155)))
+        }
+        check("동그라미: 테두리만, 모서리는 비고, ⇧ 는 정원") { v, w, _, pb in
+            select(v, w); v.setTool(.ellipse)
+            drag(v, w, CGPoint(x: 150, y: 120), CGPoint(x: 250, y: 180))
+            drag(v, w, CGPoint(x: 110, y: 110), CGPoint(x: 130, y: 115), flags: .shift)
+            guard v.strokes.count == 2, v.strokes[1].rect.size == CGSize(width: 20, height: 20), let rep = copied(v, w, pb) else { return false }
+            return isRed(pixel(rep, CGPoint(x: 150, y: 150))) && !isRed(pixel(rep, CGPoint(x: 200, y: 150)))
+                && !isRed(pixel(rep, CGPoint(x: 151, y: 179)))
+        }
+        check("형광펜: 나중에 그어도 선 밑에 깔리고 반투명") { v, w, _, pb in
+            select(v, w); v.setTool(.line)
+            drag(v, w, CGPoint(x: 200, y: 110), CGPoint(x: 200, y: 190))
+            press(v, w, kVK_ANSI_4, "4"); v.setTool(.highlighter)
+            drag(v, w, CGPoint(x: 130, y: 150), CGPoint(x: 270, y: 152), flags: .shift)
+            press(v, w, kVK_ANSI_1, "1")
+            v.setTool(.move)
+            let top = v.hitIndex(CGPoint(x: 200, y: 150)) == 0 && v.hitIndex(CGPoint(x: 150, y: 150)) == 1
+            let plain = screen.cropping(to: CGRect(x: 160 * scale, y: (size.height - 150) * scale, width: 1, height: 1)).map { NSBitmapImageRep(cgImage: $0) }
+            guard top, let rep = copied(v, w, pb), let base = plain?.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB) else { return false }
+            let c = pixel(rep, CGPoint(x: 160, y: 150)), was = Int(base.redComponent * 255)
+            let want = Int(Double(was) * 0.6 + 47 * 0.4)   // 2F7BFF 의 빨강 47 을 40% 로 얹은 값
+            return isRed(pixel(rep, CGPoint(x: 200, y: 150))) && abs(c.0 - want) < 12
+        }
+        check("F(한글 ㄹ)로 선 종류를 돌려 쓰고 다음 캡처에 이어짐, 막대를 눌러도 바뀜") { v, w, _, _ in
+            select(v, w)
+            var seen = [v.linePattern]
+            for _ in 0..<3 { press(v, w, kVK_ANSI_F, "ㄹ"); seen.append(v.linePattern) }
+            v.cacheDisplay(in: v.bounds, to: v.bitmapImageRepForCachingDisplay(in: v.bounds)!)
+            guard let r = v.patternRect else { return false }
+            click(v, w, CGPoint(x: r.midX, y: r.midY))
+            let ok = seen == [.solid, .dash, .dot, .solid] && v.linePattern == .dash && Settings.shared.linePattern == .dash && v.strokes.isEmpty
+            Settings.shared.linePattern = .solid
+            return ok
+        }
+        check("점선: 사이가 비고, 틈을 눌러도 잡히고, 화살표 머리는 실선") { v, w, _, pb in
+            select(v, w); v.setTool(.line)
+            press(v, w, kVK_ANSI_F, "ㄹ")
+            defer { Settings.shared.linePattern = .solid }
+            drag(v, w, CGPoint(x: 120, y: 130), CGPoint(x: 280, y: 130))
+            v.setTool(.arrow)
+            drag(v, w, CGPoint(x: 120, y: 170), CGPoint(x: 280, y: 170))
+            v.setTool(.move)
+            let grabs = stride(from: 122, to: 278, by: 2).allSatisfy { v.hitIndex(CGPoint(x: CGFloat($0), y: 130)) == 0 }
+            guard let rep = copied(v, w, pb) else { return false }
+            let ink = stride(from: 122.0, to: 278, by: 1).map { isRed(pixel(rep, CGPoint(x: $0, y: 130))) }
+            let gaps = zip(ink, ink.dropFirst()).filter { $0 != $1 }.count
+            let head = stride(from: 266.0, to: 277, by: 1).allSatisfy { isRed(pixel(rep, CGPoint(x: $0, y: 170))) }
+            return grabs && gaps >= 12 && head
+        }
+        check("높이 없이 납작하게 끈 네모·동그라미도 죽지 않음") { v, w, _, pb in
+            select(v, w)
+            for t in [AnnotationTool.box, .ellipse] { v.setTool(t); drag(v, w, CGPoint(x: 130, y: 150), CGPoint(x: 200, y: 150)) }
+            return v.strokes.count == 2 && copied(v, w, pb) != nil
+        }
+        // MARK: 골라 지우기
+        /// 네모·점선·모자이크·번호를 차례로 그려 둔다
+        func drawFour(_ v: OverlayView, _ w: NSWindow) {
+            select(v, w)
+            v.setTool(.box); drag(v, w, CGPoint(x: 110, y: 110), CGPoint(x: 150, y: 150))
+            press(v, w, kVK_ANSI_F, "ㄹ")
+            v.setTool(.line); drag(v, w, CGPoint(x: 170, y: 120), CGPoint(x: 290, y: 120))
+            press(v, w, kVK_ANSI_F, "ㄹ"); press(v, w, kVK_ANSI_F, "ㄹ")
+            v.setTool(.mosaic); drag(v, w, CGPoint(x: 170, y: 140), CGPoint(x: 220, y: 190))
+            v.setTool(.number); click(v, w, CGPoint(x: 260, y: 170))
+        }
+        let spots = [CGPoint(x: 110, y: 130), CGPoint(x: 230, y: 120), CGPoint(x: 195, y: 165), CGPoint(x: 260, y: 170)]
+        check("X(한글 ㅌ) 지우개: 누른 것만 지워지고 순서와 상관없음") { v, w, _, pb in
+            drawFour(v, w)
+            press(v, w, kVK_ANSI_X, "ㅌ")
+            guard v.tool == .erase, v.strokes.count == 4 else { return false }
+            click(v, w, spots[1])
+            let first = v.strokes.map(\.tool) == [.box, .mosaic, .number]
+            click(v, w, spots[0], clicks: 2)   // 빠르게 이어 눌러도 복사가 아님
+            let second = v.strokes.map(\.tool) == [.mosaic, .number] && pb.data(forType: .png) == nil
+            click(v, w, spots[2]); click(v, w, spots[3])
+            return first && second && v.strokes.isEmpty && v.selection != nil && Settings.shared.annotationTool == .number
+        }
+        check("우클릭: 그리는 도구를 쓰는 중에도 그것만 지우고, 빈 곳은 그대로, ⌘Z 로 되살림") { v, w, _, _ in
+            drawFour(v, w)
+            v.setTool(.pen)
+            func right(_ p: CGPoint) { v.rightMouseDown(with: mouse(.rightMouseDown, p, w)) }
+            right(CGPoint(x: 290, y: 195))
+            let kept = v.strokes.count == 4
+            right(spots[2]); right(spots[1])
+            let two = v.strokes.map(\.tool) == [.box, .number] && v.tool == .pen
+            press(v, w, kVK_ANSI_Z, "ㅋ", flags: .command)
+            return kept && two && v.strokes.map(\.tool) == [.box, .line, .number]
+        }
+        check("지우개를 올리면 지워질 것을 미리 표시") { v, w, _, _ in
+            drawFour(v, w)
+            v.setTool(.erase)
+            v.mouseMoved(with: mouse(.mouseMoved, spots[1], w))
+            let on = v.eraseIndex == 1
+            if let bmp = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: bmp)
+                try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: (outDir as NSString).appendingPathComponent("annotate-erase.png")))
+            }
+            v.mouseMoved(with: mouse(.mouseMoved, CGPoint(x: 290, y: 195), w))
+            return on && v.eraseIndex == nil
         }
         // MARK: 번호 스탬프
         check("Y(한글 ㅛ) → 번호 도구, 누를 때마다 1·2·3") { v, w, _, _ in
@@ -371,6 +596,12 @@ enum AnnotationSelfTest {
             press(v, w, kVK_Return, "\r")
             press(v, w, kVK_ANSI_5, "5")
             v.setTool(.number); click(v, w, CGPoint(x: 260, y: 185)); click(v, w, CGPoint(x: 285, y: 160))
+            press(v, w, kVK_ANSI_2, "2")
+            v.setTool(.highlighter); drag(v, w, CGPoint(x: 115, y: 120), CGPoint(x: 190, y: 120), flags: .shift)
+            press(v, w, kVK_ANSI_4, "4"); press(v, w, kVK_ANSI_F, "ㄹ")
+            v.setTool(.ellipse); drag(v, w, CGPoint(x: 225, y: 105), CGPoint(x: 295, y: 145))
+            press(v, w, kVK_ANSI_F, "ㄹ")
+            v.setTool(.line); drag(v, w, CGPoint(x: 110, y: 140), CGPoint(x: 200, y: 140))
             v.setTool(.move); click(v, w, CGPoint(x: 115, y: 170))   // 네모를 골라 선택 테두리까지 보이게
             guard let bmp = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return false }
             v.cacheDisplay(in: v.bounds, to: bmp)

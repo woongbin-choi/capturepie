@@ -87,7 +87,8 @@ struct RingSlice: Shape {
     var gap: CGFloat = 8
     var corner: CGFloat = 8
 
-    static func angle(_ i: Int, of count: Int) -> Double { -Double.pi / 2 + Double(i) * 2 * .pi / Double(count) }
+    /// 칸 가운데의 방향(오른쪽이 0, 시계 방향이 +). 맨 위부터 시계 방향이고, 2칸만 왼쪽·오른쪽이다.
+    static func angle(_ i: Int, of count: Int) -> Double { (count == 2 ? -Double.pi : -Double.pi / 2) + Double(i) * 2 * .pi / Double(count) }
 
     func path(in rect: CGRect) -> Path {
         let c = CGPoint(x: rect.midX, y: rect.midY), mid = Self.angle(index, of: count), half = Double.pi / Double(count)
@@ -102,27 +103,37 @@ struct RingSlice: Shape {
     }
 }
 
-/// 원의 한 칸. 설정 창과 원형 메뉴가 함께 쓴다.
+/// 원의 한 칸. 설정 창과 원형 메뉴가 함께 쓴다. kind 가 nil 이면 빈 칸.
 struct SliceFace: View {
-    let kind: ShapeKind
+    let index: Int
+    let count: Int
+    let kind: ShapeKind?
     let combo: KeyCombo?
     let on: Bool
     var hover = false
     var dimmed = false
+    /// 빈 칸에 + 를 보여 줄지
+    var showsPlus = false
     let ring: CGFloat
     let inner: CGFloat
 
     var body: some View {
-        let count = ShapeKind.allCases.count, shape = RingSlice(index: kind.digit - 1, count: count, inner: inner)
-        let a = RingSlice.angle(kind.digit - 1, of: count), r = (ring / 2 + inner) / 2 + 6
+        let shape = RingSlice(index: index, count: count, inner: inner)
+        let a = RingSlice.angle(index, of: count), r = (ring / 2 + inner) / 2 + 6
         ZStack {
-            shape.fill(on ? Theme.fill.opacity(0.5) : .white.opacity(hover ? 0.15 : 0.08))
-            shape.stroke(on ? Theme.accent : Theme.line, lineWidth: on ? 2 : 1)
-            VStack(spacing: 5) {
-                Image(systemName: kind.symbol).font(.system(size: 21)).frame(height: 24)
-                Text(kind.shortTitle).font(.system(size: 13, weight: .semibold))
-                Text(combo?.display ?? "없음").font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(dimmed ? Theme.dim : Theme.accent)
+            shape.fill(on ? Theme.fill.opacity(0.5) : .white.opacity(hover ? 0.15 : kind == nil ? 0.03 : 0.08))
+            shape.stroke(on ? Theme.accent : Theme.line, style: StrokeStyle(lineWidth: on ? 2 : 1, dash: kind == nil && !on ? [5, 5] : []))
+            Group {
+                if let kind {
+                    VStack(spacing: 5) {
+                        Image(systemName: kind.symbol).font(.system(size: 21)).frame(height: 24)
+                        Text(kind.shortTitle).font(.system(size: 13, weight: .semibold))
+                        Text(combo?.display ?? "없음").font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(dimmed ? Theme.dim : Theme.accent)
+                    }
+                } else if showsPlus {
+                    Image(systemName: "plus").font(.system(size: 20)).foregroundStyle(Theme.dim)
+                }
             }
             .offset(x: r * cos(a), y: r * sin(a))
         }
@@ -132,19 +143,117 @@ struct SliceFace: View {
 
 private struct ActionsTab: View {
     @ObservedObject var model: SettingsModel
-    @State private var hover: ShapeKind?
+    @State private var hover: Int?
     @State private var hoverWheel = false
+    /// 끌고 있는 기능. at 은 왼쪽 묶음(원 + 기능 목록) 안의 좌표.
+    @State private var drag: (kind: ShapeKind, fromRing: Bool, at: CGPoint)?
     private let ring: CGFloat = 440, inner: CGFloat = 78
+
+    /// 놓으면 들어갈 칸
+    private var target: Int? { drag.flatMap { slot(at: $0.at) } }
+
+    private func slot(at p: CGPoint) -> Int? {
+        // 화면 좌표는 아래가 + 라 뒤집어 넘긴다
+        WheelGeometry.slot(at: CGPoint(x: p.x, y: -p.y), center: CGPoint(x: ring / 2, y: -ring / 2),
+                           count: model.wheelCount, inner: inner, outer: ring / 2)
+    }
 
     var body: some View {
         HStack(spacing: 24) {
-            ZStack {
-                ForEach(ShapeKind.allCases, id: \.self) { slice($0) }
-                wheelButton
+            VStack(spacing: 14) {
+                ZStack {
+                    ForEach(0..<model.wheelCount, id: \.self) { slotView($0) }
+                    wheelButton
+                }
+                .frame(width: ring, height: ring)
+                shelf
             }
-            .frame(width: ring, height: ring)
+            .frame(width: ring)
+            .coordinateSpace(name: "board")
+            .overlay(alignment: .topLeading) { ghost }
             detail
         }
+    }
+
+    @ViewBuilder private var ghost: some View {
+        if let drag {
+            VStack(spacing: 4) {
+                Image(systemName: drag.kind.symbol).font(.system(size: 20)).frame(height: 22)
+                Text(drag.kind.shortTitle).font(.system(size: 11, weight: .semibold))
+            }
+            .frame(width: 76, height: 60)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
+            .position(drag.at)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func dragging(_ k: ShapeKind, fromRing: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("board"))
+            .onChanged { drag = (k, fromRing, $0.location) }
+            .onEnded { v in
+                drag = nil
+                model.select(k)
+                if let i = slot(at: v.location) { model.place(k, at: i) }
+                else if fromRing, hypot(v.location.x - ring / 2, v.location.y - ring / 2) > ring / 2 { model.removeFromWheel(k) }
+            }
+    }
+
+    /// 칸 수와 기능 목록
+    private var shelf: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Text("칸 수")
+                HStack(spacing: 2) {
+                    ForEach(Settings.wheelCounts, id: \.self) { n in
+                        Button { model.setWheelCount(n) } label: {
+                            Text("\(n)").font(.system(size: 13, weight: .semibold)).frame(width: 36, height: 24)
+                                .background(Capsule().fill(model.wheelCount == n ? Theme.fill : .clear))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(model.wheelCount == n ? .white : Theme.dim)
+                        .accessibilityLabel("\(n)칸")
+                        .accessibilityAddTraits(model.wheelCount == n ? .isSelected : [])
+                    }
+                }
+                .padding(3)
+                .background(Capsule().fill(Theme.well))
+                Spacer()
+                if model.isDefaultWheel {
+                    Text("끌어서 넣고, 밖으로 끌어서 빼기").font(.system(size: 12)).foregroundStyle(Theme.dim)
+                } else {
+                    Button("처음 구성으로") { model.resetWheel() }.buttonStyle(.plain)
+                        .font(.system(size: 12)).foregroundStyle(Theme.dim)
+                }
+            }
+            .frame(height: 30)
+            HStack(spacing: 4) { ForEach(ShapeKind.allCases, id: \.self) { tile($0) } }
+        }
+    }
+
+    private func tile(_ k: ShapeKind) -> some View {
+        let used = model.slot(of: k) != nil, on = !model.wheelSelected && model.kind == k
+        return Button { model.select(k) } label: {
+            VStack(spacing: 5) {
+                Image(systemName: k.symbol).font(.system(size: 18)).frame(height: 22)
+                Text(k.shortTitle).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(used ? Theme.dim : .white)
+            .frame(maxWidth: .infinity).frame(height: 68)
+            .background(RoundedRectangle(cornerRadius: 10).fill(used ? Theme.well : .white.opacity(0.14)))
+            .overlay(alignment: .topTrailing) {
+                if used { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.accent).padding(6) }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Theme.accent : Theme.line, lineWidth: on ? 2 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .highPriorityGesture(dragging(k, fromRing: false))
+        .accessibilityLabel("\(k.menuTitle), \(used ? "원형 메뉴에 있음" : "원형 메뉴에 없음")")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// 가운데: 원형 메뉴를 여는 단축키
@@ -170,14 +279,25 @@ private struct ActionsTab: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func slice(_ k: ShapeKind) -> some View {
-        let on = !model.wheelSelected && model.kind == k
-        return Button { model.select(k) } label: {
-            SliceFace(kind: k, combo: model.hotkeys[k], on: on, hover: hover == k, dimmed: model.paused, ring: ring, inner: inner)
+    @ViewBuilder private func slotView(_ i: Int) -> some View {
+        if let k = model.wheelSlots[i] {
+            slotButton(i, k) { model.select(k) }.highPriorityGesture(dragging(k, fromRing: true))
+        } else {
+            slotButton(i, nil) { model.fillEmpty(i) }
+        }
+    }
+
+    private func slotButton(_ i: Int, _ k: ShapeKind?, action: @escaping () -> Void) -> some View {
+        let on = drag != nil ? target == i : (k != nil && !model.wheelSelected && model.kind == k)
+        let combo = k.flatMap { model.hotkeys[$0] }
+        return Button(action: action) {
+            SliceFace(index: i, count: model.wheelCount, kind: k, combo: combo, on: on, hover: hover == i && drag == nil,
+                      dimmed: model.paused, showsPlus: true, ring: ring, inner: inner)
+                .opacity(drag?.fromRing == true && drag?.kind == k ? 0.4 : 1)
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 ? k : (hover == k ? nil : hover) }
-        .accessibilityLabel("\(k.menuTitle), 단축키 \(model.hotkeys[k]?.display ?? "없음")")
+        .onHover { hover = $0 ? i : (hover == i ? nil : hover) }
+        .accessibilityLabel(k.map { "\($0.menuTitle), 단축키 \(combo?.display ?? "없음")" } ?? "빈 칸, 고른 기능 넣기")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -221,6 +341,19 @@ private struct ActionsTab: View {
                     }
                 }
             } else {
+                HStack {
+                    Text(model.slot(of: model.kind) != nil ? "원형 메뉴에 있음" : "원형 메뉴에 없음")
+                    Spacer()
+                    if model.slot(of: model.kind) != nil {
+                        SoftButton("빼기") { model.removeFromWheel(model.kind) }.fixedSize()
+                    } else if let i = model.emptySlot {
+                        SoftButton("넣기", primary: true) { model.place(model.kind, at: i) }.fixedSize()
+                    } else {
+                        Text("끌어서 바꾸기").font(.system(size: 12)).foregroundStyle(Theme.dim)
+                    }
+                }
+                .frame(height: 30)
+                Divider().overlay(Theme.line)
                 HStack {
                     Text("원형 메뉴 단축키")
                     Spacer()
@@ -271,46 +404,44 @@ private struct StyleTab: View {
     private var color: CGColor { Settings.color(hex: model.strokeHex) }
 
     var body: some View {
-        Grid(horizontalSpacing: 16, verticalSpacing: 16) {
-            GridRow {
-                Card("내 색", trailing: AnyView(Button("기본 색으로") { model.resetColors() }.buttonStyle(.plain)
-                    .font(.system(size: 12)).foregroundStyle(Theme.dim)
-                    .opacity(model.palette == Settings.defaultPalette ? 0 : 1)
-                    .disabled(model.palette == Settings.defaultPalette))) {
-                    HStack(spacing: 10) { ForEach(0..<model.palette.count, id: \.self) { swatch($0) } }
-                    Text("눌러서 색을 바꿉니다. 캡처 중에는 숫자 1~4 로 고릅니다.").font(.system(size: 12)).foregroundStyle(Theme.dim)
-                }
-                Card("모양 바깥") {
-                    HStack(spacing: 10) {
-                        Choice(title: "흰색", on: model.fillWhite) { model.fillWhite = true } preview: { outside(white: true) }
-                        Choice(title: "투명", on: !model.fillWhite) { model.fillWhite = false } preview: { outside(white: false) }
-                    }
-                }
-            }
-            GridRow {
-                Card("화살표와 선") {
-                    HStack(spacing: 8) {
-                        ForEach(ArrowStyle.allCases, id: \.self) { s in
-                            Choice(title: s.title, on: model.arrowStyle == s) { model.arrowStyle = s } preview: {
-                                StylePreview.image(CGSize(width: 84, height: 44)) { ctx in
-                                    Annotations.draw([Annotations.arrow(CGPoint(x: 8, y: 22), CGPoint(x: 76, y: 22),
-                                                                        width: model.lineWeight.points, color: color, style: s)], in: ctx)
-                                }
+        VStack(spacing: 16) {
+            Card("선과 화살표", trailing: AnyView(Text("종류는 캡처 중에 F 로도 바꿉니다.").font(.system(size: 12)).foregroundStyle(Theme.dim))) {
+                HStack(spacing: 16) {
+                    sample
+                    VStack(spacing: 8) {
+                        row("굵기", LineWeight.allCases, title: \.title, picked: $model.lineWeight) { weight in
+                            line(width: weight.points, pattern: .solid)
+                        }
+                        row("종류", LinePattern.allCases, title: \.title, picked: $model.linePattern) { pattern in
+                            line(width: 3, pattern: pattern)
+                        }
+                        row("화살표", ArrowStyle.allCases, title: \.title, picked: $model.arrowStyle) { style in
+                            StylePreview.image(Self.choiceSize) { ctx in
+                                Annotations.draw([Annotations.arrow(CGPoint(x: 10, y: 10), CGPoint(x: 74, y: 10), width: 3,
+                                                                    color: color, style: style)], in: ctx)
                             }
                         }
                     }
-                    HStack(spacing: 8) {
-                        ForEach(LineWeight.allCases, id: \.self) { w in
-                            Choice(title: w.title, on: model.lineWeight == w) { model.lineWeight = w } preview: {
-                                StylePreview.image(CGSize(width: 84, height: 18)) { ctx in
-                                    ctx.setStrokeColor(color); ctx.setLineWidth(w.points); ctx.setLineCap(.round)
-                                    ctx.strokeLineSegments(between: [CGPoint(x: 10, y: 9), CGPoint(x: 74, y: 9)])
-                                }
-                            }
+                }
+            }
+            HStack(spacing: 16) {
+                VStack(spacing: 16) {
+                    Card("내 색", trailing: AnyView(Button("기본 색으로") { model.resetColors() }.buttonStyle(.plain)
+                        .font(.system(size: 12)).foregroundStyle(Theme.dim)
+                        .opacity(model.palette == Settings.defaultPalette ? 0 : 1)
+                        .disabled(model.palette == Settings.defaultPalette))) {
+                        HStack(spacing: 12) { ForEach(0..<model.palette.count, id: \.self) { swatch($0) } }
+                            .frame(maxWidth: .infinity)
+                    }
+                    Card("모양 바깥") {
+                        HStack(spacing: 10) {
+                            Choice(title: "흰색", on: model.fillWhite) { model.fillWhite = true } preview: { outside(white: true) }
+                            Choice(title: "투명", on: !model.fillWhite) { model.fillWhite = false } preview: { outside(white: false) }
                         }
                     }
                 }
                 Card("모자이크 강도") {
+                    Spacer(minLength: 0)
                     StylePreview.mosaic(block: model.mosaicBlock)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .frame(maxWidth: .infinity)
@@ -325,20 +456,56 @@ private struct StyleTab: View {
                 }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)   // 카드가 늘어나 속이 비지 않게
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private static let choiceSize = CGSize(width: 84, height: 20)
+
+    private func line(width: CGFloat, pattern: LinePattern) -> some View {
+        StylePreview.image(Self.choiceSize) { ctx in
+            Annotations.draw([Annotations.line(CGPoint(x: 10, y: 10), CGPoint(x: 74, y: 10), width: width, color: color, pattern: pattern)], in: ctx)
+        }
+    }
+
+    /// 고른 굵기·종류·화살표가 모두 들어간 완성 모습
+    private var sample: some View {
+        StylePreview.image(CGSize(width: 200, height: 170)) { ctx in
+            let w = model.lineWeight.points, p = model.linePattern
+            Annotations.draw([
+                Annotations.box(CGPoint(x: 16, y: 100), CGPoint(x: 90, y: 154), square: false, width: w, color: color, pattern: p),
+                Annotations.ellipse(CGPoint(x: 110, y: 100), CGPoint(x: 184, y: 154), square: false, width: w, color: color, pattern: p),
+                Annotations.arrow(CGPoint(x: 20, y: 62), CGPoint(x: 180, y: 62), width: w, color: color, style: model.arrowStyle, pattern: p),
+                Annotations.line(CGPoint(x: 20, y: 24), CGPoint(x: 180, y: 24), width: w, color: color, pattern: p),
+            ], in: ctx)
+        }
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.well))
+        .accessibilityHidden(true)
+    }
+
+    private func row<T: Hashable, P: View>(_ name: String, _ items: [T], title: KeyPath<T, String>, picked: Binding<T>,
+                                           @ViewBuilder preview: @escaping (T) -> P) -> some View {
+        HStack(spacing: 8) {
+            Text(name).font(.system(size: 12)).foregroundStyle(Theme.dim).frame(width: 40, alignment: .leading)
+            ForEach(items, id: \.self) { item in
+                Choice(title: item[keyPath: title], on: picked.wrappedValue == item) { picked.wrappedValue = item } preview: { preview(item) }
+            }
+        }
     }
 
     private func swatch(_ i: Int) -> some View {
         let on = model.palette[i] == model.strokeHex
         return Button { model.editColor(i) } label: {
             VStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 10)
+                // 캡처 화면 팔레트와 같은 크기와 고리
+                Circle()
                     .fill(Color(cgColor: Settings.color(hex: model.palette[i])))
-                    .frame(height: 100)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line, lineWidth: 1))
-                    .padding(4)
-                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(on ? Theme.accent : .clear, lineWidth: 2))
+                    .frame(width: 22, height: 22)
+                    .padding(3)
+                    .overlay(Circle().stroke(on ? Theme.accent : Theme.line, lineWidth: on ? 2.5 : 1))
                 Text("\(i + 1)").font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? .white : Theme.dim)
             }
+            .frame(width: 48, height: 60)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -347,18 +514,18 @@ private struct StyleTab: View {
     }
 
     private func outside(white: Bool) -> some View {
-        StylePreview.image(CGSize(width: 140, height: 112)) { ctx in
+        StylePreview.image(CGSize(width: 96, height: 44)) { ctx in
             if white {
                 ctx.setFillColor(gray: 1, alpha: 1)
-                ctx.fill(CGRect(x: 0, y: 0, width: 140, height: 112))
+                ctx.fill(CGRect(x: 0, y: 0, width: 96, height: 44))
             } else {
-                for y in 0..<16 { for x in 0..<20 {
+                for y in 0..<7 { for x in 0..<14 {
                     ctx.setFillColor(gray: (x + y) % 2 == 0 ? 0.55 : 0.42, alpha: 1)
                     ctx.fill(CGRect(x: x * 7, y: y * 7, width: 7, height: 7))
                 } }
             }
             ctx.setFillColor(red: 0.42, green: 0.66, blue: 0.9, alpha: 1)
-            ctx.fillEllipse(in: CGRect(x: 4, y: 4, width: 132, height: 104))
+            ctx.fillEllipse(in: CGRect(x: 12, y: 3, width: 72, height: 38))
         }
         .clipShape(RoundedRectangle(cornerRadius: 5))
     }
@@ -531,10 +698,9 @@ private struct Card<Content: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack { Text(title).font(.system(size: 15, weight: .semibold)); Spacer(); trailing }
             content
-            Spacer(minLength: 0)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 14).fill(Theme.card))
     }
 }

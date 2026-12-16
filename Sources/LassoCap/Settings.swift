@@ -222,6 +222,30 @@ final class Settings {
         }
     }
 
+    /// 원형 메뉴의 칸 수. 칸 구성은 늘 8칸을 저장하고 앞에서부터 이만큼만 쓴다(줄였다 늘리면 그대로 돌아온다).
+    static let wheelCounts = [2, 4, 6, 8]
+    var wheelCount: Int {
+        get {
+            let n = d.integer(forKey: "wheelCount")
+            return Settings.wheelCounts.contains(n) ? n : 8
+        }
+        set { d.set(newValue, forKey: "wheelCount") }
+    }
+
+    static let defaultWheelSlots: [ShapeKind?] = ShapeKind.allCases
+    /// 맨 위부터 시계 방향(2칸이면 왼쪽·오른쪽). nil 은 빈 칸이고, 같은 기능은 한 칸에만 있다.
+    var wheelSlots: [ShapeKind?] {
+        get {
+            guard let raw = d.stringArray(forKey: "wheelSlots") else { return Settings.defaultWheelSlots }
+            var seen = Set<ShapeKind>()
+            return (0..<8).map { i in
+                guard raw.indices.contains(i), let k = ShapeKind(rawValue: raw[i]), seen.insert(k).inserted else { return nil }
+                return k
+            }
+        }
+        set { d.set(newValue.map { $0?.rawValue ?? "" }, forKey: "wheelSlots") }
+    }
+
     func resetHotkeys() {
         d.removeObject(forKey: "hotkeys")
         wheelHotkey = nil
@@ -282,7 +306,13 @@ final class Settings {
         set { d.set(newValue.rawValue, forKey: "arrowStyle") }
     }
 
-    /// 펜·네모·화살표 선 굵기
+    /// 선·네모·동그라미·화살표의 선 종류. 캡처 중 F 로 바꾼 값도 여기에 남는다.
+    var linePattern: LinePattern {
+        get { d.string(forKey: "linePattern").flatMap(LinePattern.init(rawValue:)) ?? .solid }
+        set { d.set(newValue.rawValue, forKey: "linePattern") }
+    }
+
+    /// 펜·도형·화살표·형광펜 선 굵기
     var lineWeight: LineWeight {
         get { d.string(forKey: "lineWeight").flatMap(LineWeight.init(rawValue:)) ?? .normal }
         set { d.set(newValue.rawValue, forKey: "lineWeight") }
@@ -306,12 +336,29 @@ final class Settings {
 
     var strokeColor: CGColor { Settings.color(hex: strokeColorHex) }
 
+    /// 글자 도구의 글꼴·굵기·크기. 캡처 중에 고른 값이 다음 캡처에도 이어진다.
+    var textStyle: TextStyle {
+        get {
+            var s = TextStyle()
+            if let f = d.string(forKey: "textFace").flatMap(TextFace.init(rawValue:)), TextFace.available.contains(f) { s.face = f }
+            if let w = d.string(forKey: "textWeight").flatMap(TextWeight.init(rawValue:)) { s.weight = w }
+            let size = CGFloat(d.double(forKey: "textSize"))
+            if TextStyle.sizes.contains(size) { s.size = size }
+            return s
+        }
+        set {
+            d.set(newValue.face.rawValue, forKey: "textFace")
+            d.set(newValue.weight.rawValue, forKey: "textWeight")
+            d.set(Double(newValue.size), forKey: "textSize")
+        }
+    }
+
     /// 마지막에 쓴 강조 도구 (기본: 네모)
     var annotationTool: AnnotationTool {
         get {
-            // 이동(손)은 그릴 게 없을 때 시작하면 헷갈리므로 기억하지 않는다
+            // 이동·지우개는 그려 둔 게 없을 때 시작하면 헷갈리므로 기억하지 않는다
             let t = d.string(forKey: "annotationTool").flatMap(AnnotationTool.init(rawValue:)) ?? .box
-            return t == .move ? .box : t
+            return t.draws ? t : .box
         }
         set { d.set(newValue.rawValue, forKey: "annotationTool") }
     }

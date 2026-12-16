@@ -11,15 +11,29 @@ enum WheelSelfTest {
             print("\(ok ? "PASS" : "FAIL") 원형 메뉴 \(name)")
         }
         guard let screen = NSScreen.main else { return 1 }
+        let st = Settings.shared, ud = UserDefaults.standard
+        let saved = (ud.object(forKey: "wheelCount"), ud.object(forKey: "wheelSlots"))
+        defer { ud.set(saved.0, forKey: "wheelCount"); ud.set(saved.1, forKey: "wheelSlots") }
+        (st.wheelCount, st.wheelSlots) = (8, Settings.defaultWheelSlots)
         func at(_ k: ShapeKind, _ c: CGPoint, _ r: CGFloat = 140) -> CGPoint {
             let a = CGFloat(RingSlice.angle(k.digit - 1, of: ShapeKind.allCases.count))
             return CGPoint(x: c.x + r * cos(a), y: c.y - r * sin(a))   // 그림은 위가 원점이라 y 를 뒤집는다
         }
         let o = CGPoint(x: 500, y: 500)
-        check("칸마다 그 방향의 기능", ShapeKind.allCases.allSatisfy { WheelGeometry.kind(at: at($0, o), center: o) == $0 })
+        check("칸마다 그 방향의 기능", ShapeKind.allCases.allSatisfy { WheelGeometry.slot(at: at($0, o), center: o, count: 8) == $0.digit - 1 })
         check("가운데와 바깥은 안 골라짐, 누른 채면 멀리 가도 골라짐",
-              WheelGeometry.kind(at: CGPoint(x: 530, y: 500), center: o) == nil && WheelGeometry.kind(at: at(.ellipse, o, 400), center: o) == nil
-              && WheelGeometry.kind(at: at(.ellipse, o, 400), center: o, anyDistance: true) == .ellipse)
+              WheelGeometry.slot(at: CGPoint(x: 530, y: 500), center: o, count: 8) == nil && WheelGeometry.slot(at: at(.ellipse, o, 400), center: o, count: 8) == nil
+              && WheelGeometry.slot(at: at(.ellipse, o, 400), center: o, count: 8, outer: .infinity) == 2)
+        check("2·4·6·8칸 모두 그림과 같은 방향이 골라짐", Settings.wheelCounts.allSatisfy { n in
+            (0..<n).allSatisfy { i in
+                let a = CGFloat(RingSlice.angle(i, of: n))
+                return WheelGeometry.slot(at: CGPoint(x: o.x + 140 * cos(a), y: o.y - 140 * sin(a)), center: o, count: n) == i
+            }
+        })
+        check("2칸은 왼쪽·오른쪽", WheelGeometry.slot(at: CGPoint(x: 360, y: 560), center: o, count: 2) == 0
+              && WheelGeometry.slot(at: CGPoint(x: 360, y: 440), center: o, count: 2) == 0
+              && WheelGeometry.slot(at: CGPoint(x: 640, y: 560), center: o, count: 2) == 1
+              && WheelGeometry.slot(at: CGPoint(x: 640, y: 440), center: o, count: 2) == 1)
         let vis = CGRect(x: -1440, y: 100, width: 1440, height: 800)
         let corner = WheelGeometry.center(mouse: CGPoint(x: -1440, y: 900), in: vis)
         check("모서리에서도 원이 화면 안", vis.contains(CGRect(x: corner.x - 210, y: corner.y - 210, width: 420, height: 420)))
@@ -81,6 +95,26 @@ enum WheelSelfTest {
         w = open(mid)
         w.window?.contentView?.keyDown(with: key(kVK_ANSI_5, "5"))
         check("숫자로 고르기", picked == [.combine] && closed == 1)
+
+        // 4칸에 빈 칸 하나: 위 녹화 · 오른쪽 빈 칸 · 아래 원 · 왼쪽 창
+        (st.wheelCount, st.wheelSlots) = (4, [.record, nil, .ellipse, .window, .rectangle, nil, nil, nil])
+        let east = CGPoint(x: mid.x + 140, y: mid.y), south = CGPoint(x: mid.x + 40, y: mid.y - 140)
+        w = open(mid)
+        w.mouseMoved(to: south)
+        let lit = w.model.hover == .ellipse
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        if let v = w.window?.contentView?.subviews.first, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: outDir).appendingPathComponent("wheel-4.png"))
+        }
+        w.mouseMoved(to: east)
+        let dark = w.model.hover == nil
+        w.clicked(at: east)
+        w.hotkeyReleased(at: east)
+        _ = w.key(key(kVK_ANSI_2, "2"))
+        let stays = picked.isEmpty && w.window != nil
+        w.clicked(at: south)
+        check("4칸 구성대로 고르고, 빈 칸과 원에 없는 기능은 안 골라짐", lit && dark && stays && picked == [.ellipse])
 
         // 시스템이 보내는 것과 같은 단축키 이벤트(누름·뗌)를 처리기에 직접 보낸다
         let hk = HotkeyManager.shared, before = (hk.onWheel, hk.onTrigger)

@@ -18,13 +18,14 @@ enum WheelGeometry {
         return CGPoint(x: min(max(mouse.x, r.minX), r.maxX), y: min(max(mouse.y, r.minY), r.maxY))
     }
 
-    /// 가운데면 nil. anyDistance 가 아니면 원판 바깥도 nil(눌러서 취소).
-    static func kind(at p: CGPoint, center c: CGPoint, anyDistance: Bool = false) -> ShapeKind? {
-        let dx = p.x - c.x, dy = p.y - c.y, d = hypot(dx, dy), n = ShapeKind.allCases.count
-        guard d > inner, anyDistance || d <= disc / 2 else { return nil }
+    /// 몇 번째 칸인지(순서는 RingSlice.angle 과 같다). 가운데와 outer 바깥은 nil.
+    static func slot(at p: CGPoint, center c: CGPoint, count n: Int, inner: CGFloat = inner, outer: CGFloat = disc / 2) -> Int? {
+        let dx = p.x - c.x, dy = p.y - c.y, d = hypot(dx, dy)
+        guard d > inner, d <= outer else { return nil }
         let clockwise = atan2(dx, dy)   // 위쪽이 0, 시계 방향이 +
-        let i = Int((clockwise / (2 * .pi / CGFloat(n))).rounded())
-        return ShapeKind.allCases[(i + n) % n]
+        let first = CGFloat(RingSlice.angle(0, of: n)) + .pi / 2   // 첫 칸의 방향을 위쪽 기준으로
+        let i = Int(((clockwise - first) / (2 * .pi / CGFloat(n))).rounded())
+        return (i + n) % n
     }
 }
 
@@ -32,6 +33,7 @@ enum WheelGeometry {
 final class WheelModel: ObservableObject {
     @Published var hover: ShapeKind?
     let hotkeys = Settings.shared.hotkeys
+    let slots = Array(Settings.shared.wheelSlots.prefix(Settings.shared.wheelCount))
 }
 
 struct WheelFace: View {
@@ -42,13 +44,15 @@ struct WheelFace: View {
         ZStack {
             Circle().fill(Theme.base.opacity(0.94))
             Circle().stroke(Theme.line, lineWidth: 1)
-            ForEach(ShapeKind.allCases, id: \.self) { k in
-                SliceFace(kind: k, combo: model.hotkeys[k], on: model.hover == k, ring: WheelGeometry.ring, inner: WheelGeometry.inner)
+            ForEach(model.slots.indices, id: \.self) { i in
+                let k = model.slots[i]
+                SliceFace(index: i, count: model.slots.count, kind: k, combo: k.flatMap { model.hotkeys[$0] },
+                          on: k != nil && model.hover == k, ring: WheelGeometry.ring, inner: WheelGeometry.inner)
                     .frame(width: WheelGeometry.ring, height: WheelGeometry.ring)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(k.menuTitle)
+                    .accessibilityLabel(k?.menuTitle ?? "빈 칸")
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { pick(k) }
+                    .accessibilityAction { if let k { pick(k) } }
             }
             VStack(spacing: 4) {
                 Image(systemName: "lasso").font(.system(size: 22)).foregroundStyle(Theme.accent)
@@ -130,25 +134,31 @@ final class WheelController {
 
     func mouseMoved(to p: CGPoint) {
         if !moved { moved = hypot(p.x - start.x, p.y - start.y) > WheelGeometry.slack }
-        let k = moved ? WheelGeometry.kind(at: p, center: center) : nil
+        let k = moved ? slot(at: p).flatMap { model.slots[$0] } : nil
         if model.hover != k { model.hover = k }
     }
 
+    private func slot(at p: CGPoint, anyDistance: Bool = false) -> Int? {
+        WheelGeometry.slot(at: p, center: center, count: model.slots.count, outer: anyDistance ? .infinity : WheelGeometry.disc / 2)
+    }
+
+    /// 빈 칸을 누르면 아무 일도 하지 않고, 가운데나 바깥을 누르면 닫는다.
     func clicked(at p: CGPoint) {
-        if let k = WheelGeometry.kind(at: p, center: center) { pick(k) } else { close() }
+        guard let i = slot(at: p) else { close(); return }
+        if let k = model.slots[i] { pick(k) }
     }
 
     /// 단축키를 뗐을 때. 제자리에서 뗐으면 떠 있는 채로 둔다.
     func hotkeyReleased(at p: CGPoint) {
         guard hypot(p.x - start.x, p.y - start.y) > WheelGeometry.flick,
-              let k = WheelGeometry.kind(at: p, center: center, anyDistance: true) else { return }
+              let k = slot(at: p, anyDistance: true).flatMap({ model.slots[$0] }) else { return }
         pick(k)
     }
 
     /// 처리한 키면 true
     func key(_ event: NSEvent) -> Bool {
         if event.keyCode == 53 { close(); return true }
-        guard let label = KeyCombo.asciiLabel(keyCode: event.keyCode), let d = Int(label), let k = ShapeKind.fromDigit(d) else { return false }
+        guard let label = KeyCombo.asciiLabel(keyCode: event.keyCode), let d = Int(label), let k = ShapeKind.fromDigit(d), model.slots.contains(k) else { return false }
         pick(k)
         return true
     }

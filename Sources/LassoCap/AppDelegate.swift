@@ -147,6 +147,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor private func toggleWheel() {
         if let wheel { wheel.close(); return }
         guard overlay == nil, !capturing else { return }
+        // 칸을 다 비웠으면 고를 게 없으니 채우는 곳을 연다
+        if Settings.shared.wheelSlots.prefix(Settings.shared.wheelCount).allSatisfy({ $0 == nil }) { openSettings(); return }
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
         let w = WheelController(mouse: mouse, screen: screen)

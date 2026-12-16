@@ -39,6 +39,9 @@ final class SettingsModel: ObservableObject {
     /// 원 가운데(원형 메뉴 단축키)를 골랐는지. 고른 동안 kind 는 쓰지 않는다.
     @Published private(set) var wheelSelected = false
     @Published private(set) var wheelHotkey: KeyCombo?
+    @Published private(set) var wheelCount = 8
+    /// 늘 8칸. 앞에서부터 wheelCount 칸만 보인다.
+    @Published private(set) var wheelSlots: [ShapeKind?] = Settings.defaultWheelSlots
     @Published private(set) var hotkeys: [ShapeKind: KeyCombo] = [:]
     @Published private(set) var paused = false
     @Published private(set) var recording = false
@@ -48,6 +51,7 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var strokeHex = ""
     @Published var fillWhite = true { didSet { if !loading { store.fillWhite = fillWhite } } }
     @Published var arrowStyle: ArrowStyle = .filled { didSet { if !loading { store.arrowStyle = arrowStyle } } }
+    @Published var linePattern: LinePattern = .solid { didSet { if !loading { store.linePattern = linePattern } } }
     @Published var lineWeight: LineWeight = .normal { didSet { if !loading { store.lineWeight = lineWeight } } }
     @Published var mosaicBlock = 10.0 { didSet { if !loading { store.mosaicBlock = mosaicBlock } } }
 
@@ -87,12 +91,15 @@ final class SettingsModel: ObservableObject {
         defer { loading = false }
         hotkeys = store.hotkeys
         wheelHotkey = store.wheelHotkey
+        wheelCount = store.wheelCount
+        wheelSlots = store.wheelSlots
         paused = store.hotkeysPaused
         palette = store.palette
         strokeHex = store.strokeColorHex
         fillWhite = store.fillWhite
         arrowStyle = store.arrowStyle
         lineWeight = store.lineWeight
+        linePattern = store.linePattern
         mosaicBlock = store.mosaicBlock
         autoCheck = store.autoCheckUpdates
         update = Updater.shared.state
@@ -239,9 +246,69 @@ final class SettingsModel: ObservableObject {
         (13, UInt32(cmdKey), "창 닫기"),
     ]
 
+    // MARK: 원형 메뉴 구성
+
+    var visibleSlots: [ShapeKind?] { Array(wheelSlots.prefix(wheelCount)) }
+    func slot(of k: ShapeKind) -> Int? { visibleSlots.firstIndex(of: k) }
+    var emptySlot: Int? { visibleSlots.firstIndex(of: nil) }
+    var isDefaultWheel: Bool { wheelCount == 8 && wheelSlots == Settings.defaultWheelSlots }
+
+    func setWheelCount(_ n: Int) {
+        guard Settings.wheelCounts.contains(n) else { return }
+        wheelCount = n
+        store.wheelCount = n
+    }
+
+    /// 기능을 칸에 넣는다. 다른 칸에 있던 기능이면 두 칸을 맞바꾸고, 없던 기능이면 그 칸의 기능을 밀어낸다.
+    func place(_ k: ShapeKind, at i: Int) {
+        guard i >= 0, i < wheelCount else { return }
+        if let from = wheelSlots.firstIndex(of: k) { wheelSlots[from] = wheelSlots[i] }
+        wheelSlots[i] = k
+        store.wheelSlots = wheelSlots
+    }
+
+    func removeFromWheel(_ k: ShapeKind) {
+        guard let i = wheelSlots.firstIndex(of: k) else { return }
+        wheelSlots[i] = nil
+        store.wheelSlots = wheelSlots
+    }
+
+    /// 빈 칸을 누르면 지금 고른 기능을 넣는다(이미 원에 있으면 그대로 둔다).
+    func fillEmpty(_ i: Int) {
+        stopRecording()
+        guard !wheelSelected, slot(of: kind) == nil else { return }
+        place(kind, at: i)
+    }
+
+    func resetWheel() {
+        setWheelCount(8)
+        wheelSlots = Settings.defaultWheelSlots
+        store.wheelSlots = wheelSlots
+    }
+
     // MARK: 색
 
     private var editingSlot: Int?
+    /// 색 고르는 창을 옆에 띄울 설정 창
+    weak var window: NSWindow?
+
+    /// 설정 창 오른쪽, 자리가 없으면 왼쪽, 둘 다 없으면 설정 창 오른쪽 끝에 겹친다. 늘 같은 모니터 안이다.
+    nonisolated static func colorPanelOrigin(panel: CGSize, beside win: CGRect, in visible: CGRect) -> CGPoint {
+        let gap: CGFloat = 12
+        var x = win.maxX + gap
+        if x + panel.width > visible.maxX { x = win.minX - gap - panel.width }
+        if x < visible.minX { x = win.maxX - panel.width - gap }
+        return CGPoint(x: max(visible.minX, min(x, visible.maxX - panel.width)),
+                       y: max(visible.minY, min(win.maxY - panel.height, visible.maxY - panel.height)))
+    }
+
+    /// macOS 는 마지막에 쓴 자리에 띄워 다른 모니터 구석에 나올 수 있다. 이미 이 모니터에 떠 있으면 옮겨 둔 자리를 지킨다.
+    private func showColorPanel(_ panel: NSColorPanel) {
+        let stay = panel.isVisible && panel.screen == window?.screen
+        panel.orderFront(nil)
+        guard !stay, let window, let screen = window.screen else { return }
+        panel.setFrameOrigin(Self.colorPanelOrigin(panel: panel.frame.size, beside: window.frame, in: screen.visibleFrame))
+    }
 
     /// 칸을 누르면 그 색을 쓰고, 색 고르는 창을 열어 바꿀 수 있게 한다.
     func editColor(_ i: Int) {
@@ -255,7 +322,7 @@ final class SettingsModel: ObservableObject {
         panel.color = NSColor(cgColor: Settings.color(hex: palette[i])) ?? .red
         panel.setTarget(self)
         panel.setAction(#selector(colorPanelChanged(_:)))
-        panel.orderFront(nil)
+        showColorPanel(panel)
     }
 
     @objc private func colorPanelChanged(_ sender: NSColorPanel) {
@@ -336,7 +403,7 @@ struct KeyCatcher: NSViewRepresentable {
 }
 
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    static let size = NSSize(width: 780, height: 560)
+    static let size = NSSize(width: 780, height: 660)
     let model: SettingsModel
 
     @MainActor
@@ -351,6 +418,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.appearance = NSAppearance(named: .darkAqua)
         super.init(window: window)
         window.delegate = self
+        model.window = window
 
         let back = NSVisualEffectView(frame: NSRect(origin: .zero, size: Self.size))
         back.material = .hudWindow

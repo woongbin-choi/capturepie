@@ -11,14 +11,22 @@ enum SettingsSelfTest {
             print("\(ok ? "PASS" : "FAIL") 설정 \(name)")
         }
         let s = Settings.shared
+        let wheelBefore = (UserDefaults.standard.object(forKey: "wheelCount"), UserDefaults.standard.object(forKey: "wheelSlots"))
         let savedWheel = UserDefaults.standard.data(forKey: "wheelHotkey")
         let saved = (s.hotkeys, s.hotkeysPaused, s.palette, s.strokeColorHex, s.fillWhite, s.arrowStyle, s.lineWeight, s.mosaicBlock)
         defer {
             UserDefaults.standard.set(savedWheel, forKey: "wheelHotkey")
+            UserDefaults.standard.set(wheelBefore.0, forKey: "wheelCount")
+            UserDefaults.standard.set(wheelBefore.1, forKey: "wheelSlots")
             (s.hotkeys, s.hotkeysPaused, s.palette, s.strokeColorHex) = (saved.0, saved.1, saved.2, saved.3)
             (s.fillWhite, s.arrowStyle, s.lineWeight, s.mosaicBlock) = (saved.4, saved.5, saved.6, saved.7)
         }
+        let savedPattern = s.linePattern
+        defer { s.linePattern = savedPattern }
+        s.linePattern = .solid
         s.resetHotkeys()
+        UserDefaults.standard.removeObject(forKey: "wheelCount")
+        UserDefaults.standard.removeObject(forKey: "wheelSlots")
         s.hotkeysPaused = false
         s.palette = Settings.defaultPalette
         s.strokeColorHex = "FF2626"
@@ -108,6 +116,27 @@ enum SettingsSelfTest {
         m.useWheelPreset(Settings.wheelPresets[0])
         check("추천 조합: ⌘T 는 새 탭 안내와 함께 저장, 첫 번째는 기본값", cmdT && s.wheelHotkey == Settings.defaultWheelHotkey && m.sideEffect == nil)
 
+        // MARK: 원형 메뉴 구성
+        check("구성 기본값은 8칸 전부", m.wheelCount == 8 && s.wheelSlots == Settings.defaultWheelSlots && m.isDefaultWheel)
+        m.setWheelCount(4)
+        check("4칸으로 줄이면 앞의 4개만", s.wheelCount == 4 && m.visibleSlots == [.fullscreen, .rectangle, .ellipse, .freeform] && m.slot(of: .record) == nil)
+        m.place(.record, at: 1)
+        m.place(.record, at: 3)
+        check("넣기와 칸 맞바꾸기", m.visibleSlots == [.fullscreen, .freeform, .ellipse, .record] && Set(s.wheelSlots.compactMap { $0 }).count == 8)
+        m.removeFromWheel(.ellipse)
+        m.select(.window)
+        m.fillEmpty(2)
+        let filled = m.visibleSlots == [.fullscreen, .freeform, .window, .record]
+        m.removeFromWheel(.freeform)
+        m.fillEmpty(1)
+        check("빼고, 빈 칸을 누르면 고른 기능이 들어가고, 이미 있으면 그대로", filled && m.visibleSlots == [.fullscreen, nil, .window, .record])
+        m.setWheelCount(3)
+        check("없는 칸 수는 무시", m.wheelCount == 4)
+        UserDefaults.standard.set(["window", "window", "nope"], forKey: "wheelSlots")
+        check("잘못 저장된 구성은 겹치거나 모르는 칸만 비움", s.wheelSlots == [.window, nil, nil, nil, nil, nil, nil, nil])
+        m.resetWheel()
+        check("처음 구성으로", m.isDefaultWheel && s.wheelCount == 8 && s.wheelSlots == Settings.defaultWheelSlots)
+
         // MARK: 스타일
         check("옛 색이 4칸에 없으면 1번 칸에 남김", Settings.initialPalette(current: "a855f7") == ["A855F7", "FFD600", "22C55E", "2F7BFF"]
               && Settings.initialPalette(current: "22C55E") == Settings.defaultPalette && Settings.initialPalette(current: nil) == Settings.defaultPalette)
@@ -124,7 +153,8 @@ enum SettingsSelfTest {
               tri(.filled).head?.contains(CGPoint(x: 98, y: 53)) == true && tri(.filled).head?.contains(back) == false
               && tri(.double).head?.contains(back) == true && tri(.open).head == nil && tri(.open).hit(wing))
         (m.arrowStyle, m.lineWeight, m.mosaicBlock, m.fillWhite) = (.double, .bold, 24, false)
-        check("고른 값이 바로 저장됨", s.arrowStyle == .double && s.lineWeight == .bold && s.mosaicBlock == 24 && !s.fillWhite)
+        m.linePattern = .dot
+        check("고른 값이 바로 저장됨", s.arrowStyle == .double && s.lineWeight == .bold && s.linePattern == .dot && s.mosaicBlock == 24 && !s.fillWhite)
         check("모자이크가 셀수록 칸이 적음", {
             guard let img = StylePreview.mosaicImage(block: 10) else { return false }
             func cells(_ k: CGFloat) -> Int {
@@ -134,6 +164,7 @@ enum SettingsSelfTest {
         }())
 
         // MARK: 실제 창에서 클릭과 그림
+        m.linePattern = .solid
         (m.arrowStyle, m.lineWeight, m.mosaicBlock, m.fillWhite) = (.filled, .normal, 10, true)
         s.resetHotkeys()
         m.reload()
@@ -141,14 +172,14 @@ enum SettingsSelfTest {
         w.orderFrontRegardless()
         m.select(.rectangle)
         shot("settings-actions.png")
-        click(240, 302 - 150)
+        click(240, 284 - 150)
         check("원의 맨 위 칸을 클릭하면 전체 화면이 골라짐", m.kind == .fullscreen)
-        click(240 + 150, 302)
+        click(240 + 150, 284)
         check("원의 오른쪽 칸을 클릭하면 원이 골라짐", m.kind == .ellipse)
-        click(240, 302)
+        click(240, 284)
         check("원의 가운데를 클릭하면 원형 메뉴가 골라짐", m.wheelSelected)
         shot("settings-wheel.png")
-        click(240 + 150, 302)
+        click(240 + 150, 284)
         click(622, 234)
         let armed = m.recording
         shot("settings-recording.png")
@@ -159,9 +190,65 @@ enum SettingsSelfTest {
         check("⌘ 조합도 창이 받음", took && s.hotkeys[.ellipse]?.display == "⌘J")
         click(350, 32)
         check("위 탭을 클릭하면 스타일로 바뀜", m.tab == .style)
+        m.tab = .actions
+        spin()
+        func dragMouse(_ a: CGPoint, _ b: CGPoint, midShot: String? = nil) {
+            func send(_ t: NSEvent.EventType, _ p: CGPoint) {
+                w.sendEvent(NSEvent.mouseEvent(with: t, location: CGPoint(x: p.x, y: content.bounds.height - p.y), modifierFlags: [],
+                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
+                                               eventNumber: 0, clickCount: 1, pressure: 1)!)
+                spin(0.03)
+            }
+            send(.leftMouseDown, a)
+            for i in 1...6 { send(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * CGFloat(i) / 6, y: a.y + (b.y - a.y) * CGFloat(i) / 6)) }
+            if let midShot { shot(midShot) }
+            send(.leftMouseUp, b)
+            spin()
+        }
+        m.setWheelCount(4)
+        m.removeFromWheel(.freeform)
+        let up = CGPoint(x: 240, y: 134), right = CGPoint(x: 390, y: 284), down = CGPoint(x: 240, y: 434), left = CGPoint(x: 90, y: 284)
+        dragMouse(CGPoint(x: 432, y: 600), left, midShot: "settings-drag.png")
+        check("목록에서 화면 녹화를 끌어 왼쪽 빈 칸에 넣음", m.visibleSlots == [.fullscreen, .rectangle, .ellipse, .record])
+        dragMouse(left, up)
+        check("칸끼리 끌면 맞바뀜", m.visibleSlots == [.record, .rectangle, .ellipse, .fullscreen])
+        dragMouse(right, CGPoint(x: 240, y: 520))
+        check("원 밖으로 끌면 빠짐", m.visibleSlots == [.record, nil, .ellipse, .fullscreen])
+        m.select(.combine)
+        click(right.x, right.y)
+        check("빈 칸을 클릭하면 고른 기능이 들어감", m.visibleSlots == [.record, .combine, .ellipse, .fullscreen])
+        dragMouse(down, CGPoint(x: 240, y: 284))
+        check("가운데에 놓으면 그대로", m.visibleSlots == [.record, .combine, .ellipse, .fullscreen])
+        shot("settings-4.png")
+        m.setWheelCount(2); shot("settings-2.png")
+        m.resetWheel()
         m.tab = .style; shot("settings-style.png")
+        (m.linePattern, m.arrowStyle, m.lineWeight) = (.dash, .double, .bold); shot("settings-style-dash.png")
+        (m.linePattern, m.arrowStyle, m.lineWeight) = (.solid, .filled, .normal)
         m.tab = .permission; shot("settings-permission.png")
         m.tab = .about; shot("settings-about.png")
+        // MARK: 색 고르는 창 자리
+        let second = CGRect(x: -1920, y: 0, width: 1920, height: 1055), size = CGSize(width: 228, height: 300)
+        func origin(_ x: CGFloat, _ y: CGFloat = 200) -> CGPoint {
+            SettingsModel.colorPanelOrigin(panel: size, beside: CGRect(x: x, y: y, width: 780, height: 660), in: second)
+        }
+        let narrow = SettingsModel.colorPanelOrigin(panel: size, beside: CGRect(x: 100, y: 50, width: 780, height: 660), in: CGRect(x: 0, y: 0, width: 1000, height: 700))
+        check("색 고르는 창: 오른쪽, 자리 없으면 왼쪽, 둘 다 없으면 겹쳐서 화면 안",
+              origin(-1500) == CGPoint(x: -708, y: 560) && origin(-800) == CGPoint(x: -1040, y: 560) && origin(-1500, -500).y == 0
+              && narrow == CGPoint(x: 640, y: 400))
+        let cp = NSColorPanel.shared, kept = cp.frame
+        cp.setFrameOrigin(CGPoint(x: -4000, y: -4000))
+        m.editColor(0)
+        spin()
+        let want = SettingsModel.colorPanelOrigin(panel: cp.frame.size, beside: w.frame, in: w.screen?.visibleFrame ?? .zero)
+        check("색을 누르면 설정 창 옆에 뜸", cp.isVisible && cp.screen == w.screen && abs(cp.frame.minX - want.x) < 1 && abs(cp.frame.minY - want.y) < 1)
+        let moved = CGPoint(x: want.x - 30, y: want.y - 20)
+        cp.setFrameOrigin(moved)
+        m.editColor(1)
+        spin()
+        check("떠 있는 동안 옮겨 둔 자리는 지킴", abs(cp.frame.minX - moved.x) < 1 && abs(cp.frame.minY - moved.y) < 1)
+        m.closeColorPanel()
+        cp.setFrame(kept, display: false)
         w.orderOut(nil)
         return failures
     }
