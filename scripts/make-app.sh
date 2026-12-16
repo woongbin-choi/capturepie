@@ -27,6 +27,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSDesktopFolderUsageDescription</key><string>화면 녹화 파일을 바탕화면에 저장하고 녹화 목록을 보여 줍니다.</string>
 </dict>
 </plist>
 PLIST

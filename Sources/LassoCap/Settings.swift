@@ -6,7 +6,7 @@ import Carbon.HIToolbox
 /// combine 은 캡처가 아니라 이미지 여러 장을 칸에 넣어 합치는 창을 연다.
 /// recapture 는 마지막에 잡은 영역을 그대로 다시 찍어 이전 캡처와 나란히 합치기 창에 넣는다.
 /// window 는 마우스를 올린 창을 밝혀 두었다가 클릭하면 그 창 자리를 잡는다(드래그하면 사각형).
-/// record 는 같은 방식으로 영역을 잡으면 바로 화면 녹화를 시작하고, 녹화 중 다시 누르면 멈춘다.
+/// record 는 녹화 창을 열고, 다시 누르면 시작, 녹화 중에 누르면 멈춘다.
 enum ShapeKind: String, CaseIterable, Codable {
     case fullscreen, rectangle, ellipse, freeform, combine, recapture, window, record
 
@@ -28,9 +28,6 @@ enum ShapeKind: String, CaseIterable, Codable {
 
     /// 오버레이에서 숫자로 고를 수 있는 캡처 모양인지
     var isCaptureShape: Bool { self != .combine && self != .recapture && self != .record }
-
-    /// 오버레이에서 창을 밝히고 클릭으로 창을 고르는 모드인지
-    var picksWindows: Bool { self == .window || self == .record }
 
     var digit: Int { ShapeKind.allCases.firstIndex(of: self)! + 1 }
 

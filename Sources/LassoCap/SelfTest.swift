@@ -115,6 +115,7 @@ enum SelfTest {
             print("\(ok ? "PASS" : "FAIL") 단축키 표시 keyCode \(code) → \(got)")
         }
         failures += MenuKeySelfTest.run()
+        failures += RecorderSelfTest.run(outDir: outDir)
         do {
             // 설정 창: 단축키 줄이 늘어도 창 안에 다 들어가는지(창 높이가 내용에 맞춰 커지는지)
             let wc = SettingsWindowController(onChange: {})

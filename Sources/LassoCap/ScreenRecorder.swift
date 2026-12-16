@@ -63,10 +63,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// 녹화가 스스로 끊겼을 때(화면 분리 등) 불린다
     var onUnexpectedStop: ((Error) -> Void)?
 
-    /// 저장 폴더: ~/Movies/LassoCap
+    /// 저장 폴더: 바탕화면(macOS 스크린샷과 같은 곳)
     static var folder: URL {
-        FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("LassoCap", isDirectory: true)
+        FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first!
     }
 
     static func newFileURL(date: Date = Date()) -> URL {
@@ -192,43 +191,5 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         Task { @MainActor in self.onUnexpectedStop?(error) }
-    }
-}
-
-/// 녹화 중인 영역을 둘러싸는 빨간 점선. 우리 앱 창이라 영상에는 찍히지 않고,
-/// OverlayWindow 를 이어받아 녹화 중에 찍는 캡처에도 남지 않는다. 마우스는 그대로 통과한다.
-final class RecordBorderWindow: OverlayWindow {
-    static let inset: CGFloat = 3
-
-    /// frame: 녹화 영역(전역 Cocoa 좌표)
-    static func show(around frame: CGRect) -> RecordBorderWindow {
-        let f = frame.insetBy(dx: -inset, dy: -inset)
-        let w = RecordBorderWindow(contentRect: f, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        w.isOpaque = false
-        w.backgroundColor = .clear
-        w.hasShadow = false
-        w.ignoresMouseEvents = true
-        w.level = .statusBar
-        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        w.isReleasedWhenClosed = false
-        w.animationBehavior = .none
-        w.contentView = BorderView(frame: NSRect(origin: .zero, size: f.size))
-        w.orderFrontRegardless()
-        return w
-    }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-
-    private final class BorderView: NSView {
-        override func draw(_ dirtyRect: NSRect) {
-            let p = NSBezierPath(rect: bounds.insetBy(dx: 1.5, dy: 1.5))
-            p.lineWidth = 2
-            NSColor(white: 0, alpha: 0.5).setStroke()
-            p.stroke()
-            p.setLineDash([8, 5], count: 2, phase: 0)
-            NSColor(srgbRed: 1, green: 0.2, blue: 0.2, alpha: 1).setStroke()
-            p.stroke()
-        }
     }
 }
