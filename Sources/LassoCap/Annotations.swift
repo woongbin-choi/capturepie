@@ -57,6 +57,40 @@ enum AnnotationTool: String, CaseIterable {
     static func from(keyCode: UInt16) -> AnnotationTool? { allCases.first { $0.keyCode == keyCode } }
 }
 
+/// 화살표 모양
+enum ArrowStyle: String, CaseIterable {
+    case filled, open, double
+
+    var title: String {
+        switch self {
+        case .filled: return "채운 화살표"
+        case .open: return "선 화살표"
+        case .double: return "양쪽"
+        }
+    }
+}
+
+/// 펜·네모·화살표 선 굵기
+enum LineWeight: String, CaseIterable {
+    case thin, normal, bold
+
+    var title: String {
+        switch self {
+        case .thin: return "얇게"
+        case .normal: return "보통"
+        case .bold: return "굵게"
+        }
+    }
+
+    var points: CGFloat {
+        switch self {
+        case .thin: return 2.5
+        case .normal: return 4
+        case .bold: return 7
+        }
+    }
+}
+
 /// 강조 하나(펜 획·네모·화살표·글자·모자이크·번호). 좌표는 화면 point(좌하단 원점).
 struct Stroke {
     var tool: AnnotationTool = .pen
@@ -109,30 +143,45 @@ extension Stroke {
 
 enum Annotations {
     static let fontSize: CGFloat = 20
-    /// 모자이크 한 칸 크기(point)
-    static let mosaicBlock: CGFloat = 10
-
     static func box(_ a: CGPoint, _ b: CGPoint, square: Bool, width: CGFloat, color: CGColor) -> Stroke {
         let r = dragRect(a, b, square: square)
         return Stroke(tool: .box, path: CGPath(roundedRect: r, cornerWidth: 3, cornerHeight: 3, transform: nil),
                       width: width, color: color, rect: r)
     }
 
-    /// 몸통은 머리 밑까지만 긋고, 머리는 채운 삼각형
-    static func arrow(_ a: CGPoint, _ b: CGPoint, width: CGFloat, color: CGColor) -> Stroke {
+    /// filled·double 은 몸통을 머리 밑까지만 긋고 머리를 채운 삼각형으로, open 은 머리도 선으로 긋는다.
+    static func arrow(_ a: CGPoint, _ b: CGPoint, width: CGFloat, color: CGColor, style: ArrowStyle = .filled) -> Stroke {
         let len = hypot(b.x - a.x, b.y - a.y)
-        let headLen = min(max(width * 4.5, 14), len * 0.6)
+        let headLen = min(max(width * 4.5, 14), len * (style == .double ? 0.45 : 0.6))
         let headHalf = headLen * 0.55
         let ux = len > 0 ? (b.x - a.x) / len : 1, uy = len > 0 ? (b.y - a.y) / len : 0
-        let base = CGPoint(x: b.x - ux * headLen, y: b.y - uy * headLen)
+        /// 끝점 tip 에서 d 방향(몸통 쪽은 -d)으로 뾰족한 머리의 양 날개
+        func wings(_ tip: CGPoint, _ d: CGFloat) -> (CGPoint, CGPoint) {
+            let base = CGPoint(x: tip.x - d * ux * headLen, y: tip.y - d * uy * headLen)
+            return (CGPoint(x: base.x - uy * headHalf, y: base.y + ux * headHalf),
+                    CGPoint(x: base.x + uy * headHalf, y: base.y - ux * headHalf))
+        }
         let shaft = CGMutablePath()
-        shaft.move(to: a)
-        shaft.addLine(to: CGPoint(x: b.x - ux * headLen * 0.6, y: b.y - uy * headLen * 0.6))
-        let head = CGMutablePath()
-        head.move(to: b)
-        head.addLine(to: CGPoint(x: base.x - uy * headHalf, y: base.y + ux * headHalf))
-        head.addLine(to: CGPoint(x: base.x + uy * headHalf, y: base.y - ux * headHalf))
-        head.closeSubpath()
+        var head: CGMutablePath?
+        if style == .open {
+            shaft.move(to: a)
+            shaft.addLine(to: b)
+            let w = wings(b, 1)
+            shaft.move(to: w.0)
+            shaft.addLine(to: b)
+            shaft.addLine(to: w.1)
+        } else {
+            let inset = headLen * 0.6
+            shaft.move(to: style == .double ? CGPoint(x: a.x + ux * inset, y: a.y + uy * inset) : a)
+            shaft.addLine(to: CGPoint(x: b.x - ux * inset, y: b.y - uy * inset))
+            let h = CGMutablePath()
+            for (tip, d) in style == .double ? [(b, CGFloat(1)), (a, CGFloat(-1))] : [(b, CGFloat(1))] {
+                let w = wings(tip, d)
+                h.addLines(between: [tip, w.0, w.1])
+                h.closeSubpath()
+            }
+            head = h
+        }
         return Stroke(tool: .arrow, path: shaft, width: width, color: color, head: head,
                       rect: CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)))
     }
@@ -184,7 +233,8 @@ enum Annotations {
     }
 
     /// 화면 이미지의 rect 부분을 칸 단위로 뭉개 둔다. 원본 글자는 남지 않는다.
-    static func mosaic(_ a: CGPoint, _ b: CGPoint, screenImage: CGImage, screenSize: CGSize) -> Stroke? {
+    static func mosaic(_ a: CGPoint, _ b: CGPoint, screenImage: CGImage, screenSize: CGSize,
+                       block: CGFloat = Settings.mosaicRange.lowerBound) -> Stroke? {
         let r = dragRect(a, b, square: false).intersection(CGRect(origin: .zero, size: screenSize))
         guard !r.isNull, r.width >= 2, r.height >= 2 else { return nil }
         let scale = CGFloat(screenImage.width) / screenSize.width
@@ -192,7 +242,7 @@ enum Annotations {
         let px = CGRect(x: r.minX * scale, y: (screenSize.height - r.maxY) * scale,
                         width: r.width * scale, height: r.height * scale).integral
         guard let piece = screenImage.cropping(to: px) else { return nil }
-        let w = max(1, Int((r.width / mosaicBlock).rounded())), h = max(1, Int((r.height / mosaicBlock).rounded()))
+        let w = max(1, Int((r.width / block).rounded())), h = max(1, Int((r.height / block).rounded()))
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

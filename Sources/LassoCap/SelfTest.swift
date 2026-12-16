@@ -46,22 +46,22 @@ enum SelfTest {
             }
         }
         // 강조 색: 프리셋 hex → CGColor → hex 가 그대로 돌아오는지, 렌더 결과 획 픽셀이 그 색인지
-        for preset in Settings.presetColors {
-            let back = Settings.hex(from: NSColor(cgColor: Settings.color(hex: preset.hex))!)
+        for preset in Settings.defaultPalette + ["000000", "FFFFFF"] {
+            let back = Settings.hex(from: NSColor(cgColor: Settings.color(hex: preset))!)
             let path = CGPath(rect: CGRect(x: 100, y: 100, width: 200, height: 200), transform: nil)
             let line = CGMutablePath()
             line.move(to: CGPoint(x: 120, y: 200)); line.addLine(to: CGPoint(x: 280, y: 200))
             let img = Cropper.render(screenImage: screen, screenSize: size, clip: path,
-                                     strokes: [Stroke(path: line, width: 10, color: Settings.color(hex: preset.hex))],
+                                     strokes: [Stroke(path: line, width: 10, color: Settings.color(hex: preset))],
                                      fillWhite: true)
             let rep = img.map { NSBitmapImageRep(cgImage: $0) }
             // colorAt 은 색공간 변환이 끼므로 원시 바이트(sRGB 컨텍스트)를 직접 읽는다
             var raw = [Int](repeating: 0, count: 4)
             rep?.getPixel(&raw, atX: 200, y: 200)
             let px = String(format: "%02X%02X%02X", raw[0], raw[1], raw[2])
-            let ok = back == preset.hex && px == preset.hex
+            let ok = back == preset && px == preset
             if !ok { failures += 1 }
-            print("\(ok ? "PASS" : "FAIL") color \(preset.name) hex=\(back) 획픽셀=\(px)")
+            print("\(ok ? "PASS" : "FAIL") color \(preset) hex=\(back) 획픽셀=\(px)")
         }
         failures += overlayInteractionTests(screen: screen, size: size, scale: scale)
         failures += keyboardTests(screen: screen, size: size, scale: scale)
@@ -116,20 +116,7 @@ enum SelfTest {
         }
         failures += MenuKeySelfTest.run()
         failures += RecorderSelfTest.run(outDir: outDir)
-        do {
-            // 설정 창: 단축키 줄이 늘어도 창 안에 다 들어가는지(창 높이가 내용에 맞춰 커지는지)
-            let wc = SettingsWindowController(onChange: {})
-            let content = wc.window!.contentView!
-            content.layoutSubtreeIfNeeded()
-            let inside = content.subviews.allSatisfy { content.bounds.contains($0.frame) }
-            let ok = inside && content.bounds.height > 300
-            if !ok { failures += 1 }
-            print("\(ok ? "PASS" : "FAIL") 설정 창에 단축키 \(ShapeKind.allCases.count)줄이 모두 들어감 (높이 \(Int(content.bounds.height)))")
-            if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
-                content.cacheDisplay(in: content.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: outDir).appendingPathComponent("settings.png"))
-            }
-        }
+        failures += MainActor.assumeIsolated { SettingsSelfTest.run(outDir: outDir) }
         print(failures == 0 ? "ALL PASS" : "\(failures) FAIL")
         return failures == 0 ? 0 : 1
     }
@@ -302,18 +289,18 @@ enum SelfTest {
         }
         let k4: UInt16 = 21, k8: UInt16 = 28
         func lastHex(_ v: OverlayView) -> String? { v.strokes.last.map { Settings.hex(from: NSColor(cgColor: $0.color)!) } }
-        check("영역 지정 후 숫자 4 → 다음 획이 초록") { v, w, _, _, _ in
+        check("영역 지정 후 숫자 3 → 다음 획이 초록") { v, w, _, _, _ in
             select(v, w)
-            press(v, w, keyCode: k4, chars: "4")
+            press(v, w, keyCode: 20, chars: "3")
             stroke(v, w)
             return lastHex(v) == "22C55E"
         }
-        check("영역 지정 후 숫자 8 → 흰색, 숫자 1 → 빨강(전체 복사 아님)") { v, w, _, pb, closed in
+        check("영역 지정 후 숫자 4 → 파랑, 8 은 무시, 1 → 빨강(전체 복사 아님)") { v, w, _, pb, closed in
             select(v, w)
-            press(v, w, keyCode: k8, chars: "8"); stroke(v, w)
-            let white = lastHex(v) == "FFFFFF"
+            press(v, w, keyCode: k4, chars: "4"); press(v, w, keyCode: k8, chars: "8"); stroke(v, w)
+            let blue = lastHex(v) == "2F7BFF"
             press(v, w, keyCode: k1, chars: "1"); stroke(v, w)
-            return white && lastHex(v) == "FF2626" && !closed.value && pb.data(forType: .png) == nil
+            return blue && lastHex(v) == "FF2626" && !closed.value && pb.data(forType: .png) == nil
         }
         check("글자 G 는 더 이상 색을 바꾸지 않음") { v, w, _, _, _ in
             select(v, w)

@@ -1,229 +1,266 @@
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 
-/// 클릭 후 원하는 조합을 직접 누르면 저장되는 단축키 녹화 버튼.
-final class ShortcutRecorder: NSButton {
-    let kind: ShapeKind
-    /// 새 조합을 받았을 때 호출. false 를 돌려주면 녹화 상태를 유지한다.
-    var onRecord: ((KeyCombo) -> Bool)?
-    var onRecordingChanged: ((Bool) -> Void)?
+enum SettingsTab: String, CaseIterable {
+    case actions, style, permission, about
 
-    var combo: KeyCombo? { didSet { refreshTitle() } }
-    private(set) var recording = false {
-        didSet { refreshTitle(); onRecordingChanged?(recording) }
-    }
-
-    init(kind: ShapeKind) {
-        self.kind = kind
-        super.init(frame: .zero)
-        bezelStyle = .rounded
-        setButtonType(.momentaryPushIn)
-        target = self
-        action = #selector(toggleRecording)
-        widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var acceptsFirstResponder: Bool { true }
-
-    private func refreshTitle() {
-        title = recording ? "조합을 누르세요… (ESC 취소)" : (combo?.display ?? "없음")
-    }
-
-    @objc private func toggleRecording() {
-        if recording { stop() } else {
-            recording = true
-            window?.makeFirstResponder(self)
+    var title: String {
+        switch self {
+        case .actions: return "기능"
+        case .style: return "스타일"
+        case .permission: return "권한"
+        case .about: return "정보"
         }
     }
 
-    func stop() { if recording { recording = false } }
-
-    override func resignFirstResponder() -> Bool {
-        stop()
-        return super.resignFirstResponder()
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard recording else { return super.performKeyEquivalent(with: event) }
-        handle(event)
-        return true
-    }
-
-    override func keyDown(with event: NSEvent) {
-        guard recording else { return super.keyDown(with: event) }
-        handle(event)
-    }
-
-    private func handle(_ event: NSEvent) {
-        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if event.keyCode == 53 && mods.isEmpty { stop(); return }
-        if mods.isEmpty {
-            NSSound.beep()
-            title = "⇧ ⌘ ⌃ ⌥ 중 하나와 함께 누르세요"
-            return
-        }
-        let newCombo = KeyCombo(keyCode: UInt32(event.keyCode),
-                                modifiers: KeyCombo.carbonModifiers(from: mods),
-                                keyLabel: KeyCombo.label(for: event))
-        if onRecord?(newCombo) ?? true {
-            combo = newCombo
-            recording = false
+    var symbol: String {
+        switch self {
+        case .actions: return "circle.hexagongrid"
+        case .style: return "paintbrush"
+        case .permission: return "lock.shield"
+        case .about: return "info.circle"
         }
     }
 }
 
-final class SettingsWindowController: NSWindowController {
-    private var recorders: [ShortcutRecorder] = []
-    /// ⇧+숫자 조합을 쓸 때만 보이는 안내
-    private var shiftDigitNote: NSTextField?
-    private let onChange: () -> Void
+/// 설정 창의 상태. 값은 Settings 에 바로 저장하고, 화면은 이 모델만 본다.
+@MainActor
+final class SettingsModel: ObservableObject {
+    enum Note: Equatable {
+        case warning(String)
+        /// 시스템·흔한 앱이 쓰는 조합. 그래도 쓰겠다고 누르면 저장한다.
+        case reserved(KeyCombo, String)
+        case bulk(String)
+    }
 
-    /// 시스템이나 흔한 앱이 쓰는 조합. 고르면 경고한다.
+    @Published var tab: SettingsTab = .actions
+    @Published private(set) var kind: ShapeKind = .rectangle
+    @Published private(set) var hotkeys: [ShapeKind: KeyCombo] = [:]
+    @Published private(set) var paused = false
+    @Published private(set) var recording = false
+    @Published private(set) var note: Note?
+
+    @Published private(set) var palette: [String] = []
+    @Published private(set) var strokeHex = ""
+    @Published var fillWhite = true { didSet { if !loading { store.fillWhite = fillWhite } } }
+    @Published var arrowStyle: ArrowStyle = .filled { didSet { if !loading { store.arrowStyle = arrowStyle } } }
+    @Published var lineWeight: LineWeight = .normal { didSet { if !loading { store.lineWeight = lineWeight } } }
+    @Published var mosaicBlock = 10.0 { didSet { if !loading { store.mosaicBlock = mosaicBlock } } }
+
+    @Published private(set) var screenAllowed = false
+    @Published private(set) var update: Updater.State = .idle
+    @Published var autoCheck = true {
+        didSet {
+            guard !loading else { return }
+            store.autoCheckUpdates = autoCheck
+            Updater.shared.startAutomaticChecks()
+        }
+    }
+
+    private let store = Settings.shared
+    private var loading = false
+    /// 한 번에 바꾸기 직전 단축키(되돌리기용)
+    private var beforeBulk: [ShapeKind: KeyCombo]?
+    /// 전역 단축키를 다시 등록하고, 등록하지 못한 기능을 돌려준다.
+    private let register: () -> [ShapeKind]
+    private let unregister: () -> Void
+    private var observer: NSObjectProtocol?
+
+    init(register: @escaping () -> [ShapeKind], unregister: @escaping () -> Void) {
+        self.register = register
+        self.unregister = unregister
+        reload()
+        observer = NotificationCenter.default.addObserver(forName: Updater.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.update = Updater.shared.state }
+        }
+    }
+
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+    /// 메뉴나 캡처 화면에서 바뀐 값을 다시 읽는다.
+    func reload() {
+        loading = true
+        defer { loading = false }
+        hotkeys = store.hotkeys
+        paused = store.hotkeysPaused
+        palette = store.palette
+        strokeHex = store.strokeColorHex
+        fillWhite = store.fillWhite
+        arrowStyle = store.arrowStyle
+        lineWeight = store.lineWeight
+        mosaicBlock = store.mosaicBlock
+        autoCheck = store.autoCheckUpdates
+        update = Updater.shared.state
+        refreshPermission()
+    }
+
+    func refreshPermission() { screenAllowed = CGPreflightScreenCaptureAccess() }
+
+    // MARK: 단축키
+
+    func select(_ k: ShapeKind) {
+        stopRecording()
+        kind = k
+        note = nil
+    }
+
+    func startRecording() {
+        guard !recording else { return }
+        note = nil
+        recording = true
+        unregister()   // 전역 단축키를 내려야 ⌥1 같은 조합이 이 창까지 온다
+    }
+
+    func stopRecording() {
+        guard recording else { return }
+        recording = false
+        if case .reserved = note { note = nil }
+        applyHotkeys()
+    }
+
+    /// 녹화 중 눌린 키
+    func pressed(_ event: NSEvent) {
+        guard recording else { return }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 53 && mods.isEmpty { note = nil; stopRecording(); return }
+        if mods.isEmpty {
+            NSSound.beep()
+            note = .warning("⇧ ⌘ ⌃ ⌥ 중 하나와 함께 누르세요.")
+            return
+        }
+        propose(KeyCombo(keyCode: UInt32(event.keyCode), modifiers: KeyCombo.carbonModifiers(from: mods),
+                         keyLabel: KeyCombo.label(for: event)))
+    }
+
+    func propose(_ combo: KeyCombo) {
+        if let other = hotkeys.first(where: { $0.key != kind && $0.value.sameKeys(as: combo) }) {
+            note = .warning("\(combo.display) 는 이미 '\(other.key.menuTitle)'에 쓰고 있습니다.")
+        } else if let hit = Self.reserved.first(where: { $0.0 == combo.keyCode && $0.1 == combo.modifiers }) {
+            note = .reserved(combo, hit.2)
+        } else {
+            save(combo)
+        }
+    }
+
+    func useReserved() {
+        if case .reserved(let combo, _) = note { save(combo) }
+    }
+
+    private func save(_ combo: KeyCombo) {
+        hotkeys[kind] = combo
+        store.hotkeys = hotkeys
+        recording = false
+        note = nil
+        applyHotkeys()
+    }
+
+    /// 8개를 같은 수정키 + 숫자 1~8 로 맞춘다.
+    func setAll(modifier: Int) {
+        stopRecording()
+        beforeBulk = hotkeys
+        var all = Settings.defaultHotkeys
+        for k in all.keys { all[k]?.modifiers = UInt32(modifier) }
+        hotkeys = all
+        store.hotkeys = all
+        note = .bulk("모두 \(all[.fullscreen]!.display)~8 로 바꿨습니다.")
+        applyHotkeys()
+    }
+
+    func undoBulk() {
+        guard let before = beforeBulk else { return }
+        beforeBulk = nil
+        hotkeys = before
+        store.hotkeys = before
+        note = nil
+        applyHotkeys()
+    }
+
+    func setPaused(_ on: Bool) {
+        stopRecording()
+        paused = on
+        store.hotkeysPaused = on
+        applyHotkeys()
+    }
+
+    private func applyHotkeys() {
+        let failed = register()
+        guard !failed.isEmpty else { return }
+        let list = failed.map { "\($0.shortTitle) \(hotkeys[$0]?.display ?? "")" }.joined(separator: ", ")
+        note = .warning("다른 앱이 쓰고 있어 등록하지 못했습니다: \(list)")
+    }
+
+    /// 지금 조합이 다른 앱의 무엇을 막는지. 막는 게 없으면 nil.
+    var sideEffect: String? {
+        guard let c = hotkeys[kind], Settings.defaultHotkeys.values.contains(where: { $0.keyCode == c.keyCode }) else { return nil }
+        if c.modifiers == UInt32(cmdKey) { return "\(c.display) 는 브라우저의 탭 이동 키이기도 합니다. 켜 둔 동안에는 LassoCap 이 먼저 받습니다." }
+        if c.modifiers == UInt32(shiftKey) { return "켜 둔 동안에는 다른 앱에서 이 키의 기호(! @ # 등)를 입력할 수 없습니다." }
+        return nil
+    }
+
     private static let reserved: [(UInt32, UInt32, String)] = [
-        (20, UInt32(1 << 8 | 1 << 9), "macOS 화면 캡처(⌘⇧3)"),
-        (21, UInt32(1 << 8 | 1 << 9), "macOS 영역 캡처(⌘⇧4)"),
-        (23, UInt32(1 << 8 | 1 << 9), "macOS 캡처 도구(⌘⇧5)"),
-        (49, UInt32(1 << 8), "Spotlight(⌘Space)"),
-        (48, UInt32(1 << 8), "앱 전환(⌘⇥)"),
-        (12, UInt32(1 << 8), "앱 종료(⌘Q)"),
-        (13, UInt32(1 << 8), "창 닫기(⌘W)"),
+        (20, UInt32(cmdKey | shiftKey), "macOS 화면 캡처"),
+        (21, UInt32(cmdKey | shiftKey), "macOS 영역 캡처"),
+        (23, UInt32(cmdKey | shiftKey), "macOS 캡처 도구"),
+        (49, UInt32(cmdKey), "Spotlight"),
+        (48, UInt32(cmdKey), "앱 전환"),
+        (12, UInt32(cmdKey), "앱 종료"),
+        (13, UInt32(cmdKey), "창 닫기"),
     ]
 
-    init(onChange: @escaping () -> Void) {
-        self.onChange = onChange
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 300),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "LassoCap 설정"
-        window.isReleasedWhenClosed = false
-        super.init(window: window)
-        buildUI()
+    // MARK: 색
+
+    private var editingSlot: Int?
+
+    /// 칸을 누르면 그 색을 쓰고, 색 고르는 창을 열어 바꿀 수 있게 한다.
+    func editColor(_ i: Int) {
+        guard palette.indices.contains(i) else { return }
+        store.strokeColorHex = palette[i]
+        strokeHex = palette[i]
+        let panel = NSColorPanel.shared
+        panel.setTarget(nil)   // 시작 색을 넣을 때 이전 칸이 바뀌지 않게
+        editingSlot = i
+        panel.showsAlpha = false
+        panel.color = NSColor(cgColor: Settings.color(hex: palette[i])) ?? .red
+        panel.setTarget(self)
+        panel.setAction(#selector(colorPanelChanged(_:)))
+        panel.orderFront(nil)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func buildUI() {
-        guard let content = window?.contentView else { return }
-        let header = NSTextField(labelWithString: "모양별 단축키 — 버튼을 누른 뒤 원하는 조합을 누르세요")
-        header.font = .boldSystemFont(ofSize: 13)
-
-        var rows: [[NSView]] = []
-        let hotkeys = Settings.shared.hotkeys
-        for kind in ShapeKind.allCases {
-            let label = NSTextField(labelWithString: kind.menuTitle)
-            let rec = ShortcutRecorder(kind: kind)
-            rec.combo = hotkeys[kind]
-            rec.onRecord = { [weak self] combo in self?.accept(combo, for: kind) ?? false }
-            rec.onRecordingChanged = { [weak self] isRecording in
-                // 녹화 중에는 전역 단축키를 내려야 ⌥1 같은 조합이 이 창까지 온다.
-                if isRecording { HotkeyManager.shared.unregisterAll() } else { self?.onChange() }
-            }
-            recorders.append(rec)
-            rows.append([label, rec])
-        }
-        let grid = NSGridView(views: rows)
-        grid.rowSpacing = 10
-        grid.columnSpacing = 16
-
-        let reset = NSButton(title: "기본값(⌥1~8)으로 되돌리기", target: self, action: #selector(resetDefaults))
-        reset.bezelStyle = .rounded
-        let quit = NSButton(title: "LassoCap 종료", target: NSApp, action: #selector(NSApplication.terminate(_:)))
-        quit.bezelStyle = .rounded
-        let buttons = NSStackView(views: [reset, quit])
-        buttons.spacing = 10
-
-        let note = NSTextField(wrappingLabelWithString:
-            "⇧+숫자 조합을 쓰는 동안에는 다른 앱에서 그 기호(! @ # $ % ^)를 입력할 수 없습니다. 메뉴바의 '단축키 일시정지'로 잠시 끄거나 여기서 조합을 바꾸세요.")
-        note.font = .systemFont(ofSize: 11)
-        note.textColor = .secondaryLabelColor
-        shiftDigitNote = note
-        refreshShiftDigitNote()
-        let reopen = NSTextField(wrappingLabelWithString:
-            "메뉴바에 아이콘이 안 보이면(노치에 가려졌거나 시스템 설정 → 메뉴 막대에서 꺼진 경우) Applications 에서 LassoCap 을 한 번 더 열면 이 창이 뜹니다.")
-        reopen.font = .systemFont(ofSize: 11)
-        reopen.textColor = .secondaryLabelColor
-
-        let stack = NSStackView(views: [header, grid, buttons, note, reopen, makeUpdateSection()])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 14
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -20),
-        ])
+    @objc private func colorPanelChanged(_ sender: NSColorPanel) {
+        if let i = editingSlot { setColor(Settings.hex(from: sender.color), at: i) }
     }
 
-    // MARK: 업데이트
-
-    private let updateStatus = NSTextField(wrappingLabelWithString: "")
-    private let updateCheckButton = NSButton(title: "업데이트 확인", target: nil, action: nil)
-    private let updateInstallButton = NSButton(title: "지금 업데이트", target: nil, action: nil)
-    private let autoCheckBox = NSButton(checkboxWithTitle: "하루 한 번 자동으로 새 버전 확인", target: nil, action: nil)
-
-    private func makeUpdateSection() -> NSView {
-        let line = NSBox()
-        line.boxType = .separator
-        let title = NSTextField(labelWithString: "업데이트")
-        title.font = .boldSystemFont(ofSize: 13)
-        updateStatus.font = .systemFont(ofSize: 12)
-        updateStatus.preferredMaxLayoutWidth = 400
-        for b in [updateCheckButton, updateInstallButton] { b.bezelStyle = .rounded; b.target = self }
-        updateCheckButton.action = #selector(checkUpdate)
-        updateInstallButton.action = #selector(installUpdate)
-        updateInstallButton.bezelColor = .controlAccentColor
-        autoCheckBox.target = self
-        autoCheckBox.action = #selector(toggleAutoCheck)
-        autoCheckBox.state = Settings.shared.autoCheckUpdates ? .on : .off
-        let row = NSStackView(views: [updateCheckButton, updateInstallButton])
-        row.spacing = 10
-        let section = NSStackView(views: [line, title, updateStatus, row, autoCheckBox])
-        section.orientation = .vertical
-        section.alignment = .leading
-        section.spacing = 8
-        line.translatesAutoresizingMaskIntoConstraints = false
-        line.widthAnchor.constraint(equalToConstant: 400).isActive = true
-        NotificationCenter.default.addObserver(forName: Updater.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshUpdate() }
-        }
-        refreshUpdate()
-        return section
+    func setColor(_ hex: String, at i: Int) {
+        store.setPaletteColor(hex, at: i)
+        palette = store.palette
+        strokeHex = store.strokeColorHex
     }
 
-    private func refreshUpdate() {
-        let u = Updater.shared
-        let current = "현재 버전 \(u.currentVersion)"
-        updateInstallButton.isHidden = true
-        updateCheckButton.isEnabled = true
-        switch u.state {
-        case .idle:
-            updateStatus.stringValue = current
-        case .checking:
-            updateStatus.stringValue = "\(current) · 확인하는 중…"
-            updateCheckButton.isEnabled = false
-        case .upToDate:
-            updateStatus.stringValue = "\(current) · 최신 버전입니다"
-        case .available(let r):
-            let notes = r.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-            updateStatus.stringValue = "새 버전 \(r.version) 이 있습니다 (\(current))" + (notes.isEmpty ? "" : "\n\(notes.prefix(400))")
-            updateInstallButton.title = "\(r.version) 으로 업데이트"
-            updateInstallButton.isHidden = false
-        case .installing(let step):
-            updateStatus.stringValue = "업데이트 중: \(step)"
-            updateCheckButton.isEnabled = false
-        case .failed(let m):
-            updateStatus.stringValue = "\(current) · \(m)"
-        }
-        window?.layoutIfNeeded()
+    func resetColors() {
+        closeColorPanel()
+        store.palette = Settings.defaultPalette
+        store.strokeColorHex = Settings.defaultPalette[0]
+        palette = store.palette
+        strokeHex = store.strokeColorHex
     }
 
-    @objc private func checkUpdate() { Task { await Updater.shared.check(userInitiated: true) } }
+    func closeColorPanel() {
+        guard editingSlot != nil else { return }
+        editingSlot = nil
+        NSColorPanel.shared.setTarget(nil)
+        NSColorPanel.shared.orderOut(nil)
+    }
 
-    @objc private func installUpdate() {
+    // MARK: 권한·업데이트
+
+    func openPrivacy(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
+    }
+
+    func checkUpdate() { Task { await Updater.shared.check(userInitiated: true) } }
+
+    func installUpdate() {
         guard let r = Updater.shared.available else { return }
         let a = NSAlert()
         a.messageText = "LassoCap \(r.version) 으로 업데이트할까요?"
@@ -233,62 +270,89 @@ final class SettingsWindowController: NSWindowController {
         guard a.runModal() == .alertFirstButtonReturn else { return }
         Task { await Updater.shared.install(r) }
     }
+}
 
-    @objc private func toggleAutoCheck() {
-        Settings.shared.autoCheckUpdates = autoCheckBox.state == .on
-        Updater.shared.startAutomaticChecks()
-    }
+/// 녹화 중 키를 받는 보이지 않는 뷰. 녹화가 켜지면 스스로 첫 응답자가 된다.
+struct KeyCatcher: NSViewRepresentable {
+    @ObservedObject var model: SettingsModel
 
-    private func accept(_ combo: KeyCombo, for kind: ShapeKind) -> Bool {
-        var hotkeys = Settings.shared.hotkeys
-        if let other = hotkeys.first(where: { $0.key != kind && $0.value.sameKeys(as: combo) }) {
-            alert("\(combo.display) 는 이미 '\(other.key.menuTitle)'에 쓰고 있습니다.")
-            return false
+    final class Catcher: NSView {
+        weak var model: SettingsModel?
+        override var acceptsFirstResponder: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard let model, model.recording, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
+            model.pressed(event)
+            return true
         }
-        if let hit = Self.reserved.first(where: { $0.0 == combo.keyCode && $0.1 == combo.modifiers }) {
-            let a = NSAlert()
-            a.messageText = "\(combo.display) 는 \(hit.2)에 쓰이는 조합입니다."
-            a.informativeText = "그래도 쓰면 원래 기능 대신 LassoCap 이 실행됩니다."
-            a.addButton(withTitle: "다른 조합 고르기")
-            a.addButton(withTitle: "그래도 쓰기")
-            if a.runModal() == .alertFirstButtonReturn { return false }
+        override func keyDown(with event: NSEvent) {
+            guard let model, model.recording else { return super.keyDown(with: event) }
+            model.pressed(event)
         }
-        hotkeys[kind] = combo
-        Settings.shared.hotkeys = hotkeys
-        refreshShiftDigitNote()
-        return true
     }
 
-    /// 지금 단축키 중에 ⇧+숫자(기호 입력을 막는 조합)가 있을 때만 안내를 보인다.
-    private func refreshShiftDigitNote() {
-        let digitKeys: Set<UInt32> = Set([kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
-                                          kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9].map { UInt32($0) })
-        let usesShiftDigit = Settings.shared.hotkeys.values.contains {
-            $0.modifiers == UInt32(shiftKey) && digitKeys.contains($0.keyCode)
-        }
-        shiftDigitNote?.isHidden = !usesShiftDigit
+    func makeNSView(context: Context) -> Catcher {
+        let v = Catcher()
+        v.model = model
+        return v
     }
 
-    @objc private func resetDefaults() {
-        Settings.shared.resetHotkeys()
-        let hotkeys = Settings.shared.hotkeys
-        recorders.forEach { $0.stop(); $0.combo = hotkeys[$0.kind] }
-        refreshShiftDigitNote()
-        onChange()
+    func updateNSView(_ v: Catcher, context: Context) {
+        v.model = model
+        guard model.recording, v.window?.firstResponder !== v else { return }
+        DispatchQueue.main.async { v.window?.makeFirstResponder(v) }
+    }
+}
+
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    static let size = NSSize(width: 780, height: 560)
+    let model: SettingsModel
+
+    @MainActor
+    init(register: @escaping () -> [ShapeKind], unregister: @escaping () -> Void) {
+        model = SettingsModel(register: register, unregister: unregister)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size),
+                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.title = "LassoCap 설정"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        super.init(window: window)
+        window.delegate = self
+
+        let back = NSVisualEffectView(frame: NSRect(origin: .zero, size: Self.size))
+        back.material = .hudWindow
+        back.blendingMode = .behindWindow
+        back.state = .active
+        let host = NSHostingView(rootView: SettingsView(model: model))
+        host.sizingOptions = []
+        host.frame = back.bounds
+        host.autoresizingMask = [.width, .height]
+        back.addSubview(host)
+        window.contentView = back
+        window.setContentSize(Self.size)
     }
 
-    private func alert(_ text: String) {
-        let a = NSAlert()
-        a.messageText = text
-        a.runModal()
-    }
+    required init?(coder: NSCoder) { fatalError() }
 
-    func present() {
-        let hotkeys = Settings.shared.hotkeys
-        recorders.forEach { $0.combo = hotkeys[$0.kind] }
-        window?.center()
+    @MainActor
+    func present(_ tab: SettingsTab? = nil) {
+        model.reload()
+        if let tab { model.tab = tab }
+        if window?.isVisible != true { window?.center() }
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    // 녹화하다 말고 다른 데로 가면 전역 단축키가 꺼진 채 남지 않게 끝낸다
+    func windowDidResignKey(_ notification: Notification) { MainActor.assumeIsolated { model.stopRecording() } }
+    func windowDidBecomeKey(_ notification: Notification) { MainActor.assumeIsolated { model.refreshPermission() } }
+    func windowWillClose(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            model.stopRecording()
+            model.closeColorPanel()
+        }
     }
 }

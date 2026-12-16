@@ -239,8 +239,11 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     /// 네모·화살표·모자이크 드래그 시작점과 ⇧(정사각형)
     private var dragStart = CGPoint.zero
     private var dragSquare = false
-    /// 강조선 굵기 (고정)
-    private let strokeWidth: CGFloat = 4
+    /// 설정 창의 스타일 탭에서 고른 값. 캡처를 시작할 때 읽는다.
+    private let strokeWidth = Settings.shared.lineWeight.points
+    private let arrowStyle = Settings.shared.arrowStyle
+    private let mosaicBlock = CGFloat(Settings.shared.mosaicBlock)
+    private let palette = Settings.shared.palette
     private var strokeColor: CGColor = Settings.shared.strokeColor
     private(set) var tool: AnnotationTool = Settings.shared.annotationTool
     private var paletteRects: [(rect: CGRect, hex: String)] = []
@@ -356,12 +359,12 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             return Annotations.box(dragStart, current, square: dragSquare, width: strokeWidth, color: strokeColor)
         case .arrow:
             guard hypot(current.x - dragStart.x, current.y - dragStart.y) >= 8 else { return nil }
-            return Annotations.arrow(dragStart, current, width: strokeWidth, color: strokeColor)
+            return Annotations.arrow(dragStart, current, width: strokeWidth, color: strokeColor, style: arrowStyle)
         case .mosaic:
             let r = dragRect(dragStart, current, square: false)
             guard r.width >= 4, r.height >= 4 else { return nil }
             guard let image else { return nil }
-            return Annotations.mosaic(dragStart, current, screenImage: image, screenSize: bounds.size)
+            return Annotations.mosaic(dragStart, current, screenImage: image, screenSize: bounds.size, block: mosaicBlock)
         case .text, .move, .number:
             return nil
         }
@@ -387,7 +390,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         dy = min(max(dy, -base.rect.minY), bounds.height - base.rect.maxY)
         let r = base.rect.offsetBy(dx: dx, dy: dy)
         guard let image else { return base.moved(by: CGVector(dx: dx, dy: dy)) }
-        return Annotations.mosaic(r.origin, CGPoint(x: r.maxX, y: r.maxY), screenImage: image, screenSize: bounds.size)
+        return Annotations.mosaic(r.origin, CGPoint(x: r.maxX, y: r.maxY), screenImage: image, screenSize: bounds.size, block: mosaicBlock)
             ?? base.moved(by: CGVector(dx: dx, dy: dy))
     }
 
@@ -498,8 +501,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                     + "이동 · 그린 것을 끌어서 옮기기 · Delete 고른 것 지우기 · V Q~Y 도구 · Enter/더블클릭 복사 · ⌘Z 되돌리기"
             } else {
                 text = (note.map { "\($0)   " } ?? "")
-                    + (tool == .number ? "번호 · 누를 때마다 다음 번호 · V 이동 · Q~Y 도구 · 1~8 색 · Enter 복사 · ⌘Z 되돌리기 · ESC 취소"
-                       : "\(tool.title) · V 이동 · Q~Y 도구 · 1~8 색 · ⇧ 정사각형 · Enter/더블클릭 복사 · ⌘Z 되돌리기 · ESC 취소")
+                    + (tool == .number ? "번호 · 누를 때마다 다음 번호 · V 이동 · Q~Y 도구 · 1~4 색 · Enter 복사 · ⌘Z 되돌리기 · ESC 취소"
+                       : "\(tool.title) · V 이동 · Q~Y 도구 · 1~4 색 · ⇧ 정사각형 · Enter/더블클릭 복사 · ⌘Z 되돌리기 · ESC 취소")
             }
         }
         let attrs: [NSAttributedString.Key: Any] = [
@@ -519,9 +522,9 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         if phase == .annotating || phase == .stroking { drawPalette(below: box) }
     }
 
-    /// 힌트 아래 막대: 왼쪽은 도구(키 V, Q~Y), 오른쪽은 색 동그라미(키 1~8).
+    /// 힌트 아래 막대: 왼쪽은 도구(키 V, Q~Y), 오른쪽은 색 동그라미(키 1~4).
     private func drawPalette(below box: NSRect) {
-        let presets = Settings.presetColors
+        let presets = palette
         let tools = AnnotationTool.allCases
         let d: CGFloat = 22, gap: CGFloat = 10, tw: CGFloat = 30, sep: CGFloat = 22
         let toolsWidth = CGFloat(tools.count) * tw + CGFloat(tools.count - 1) * 4
@@ -562,12 +565,12 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
         let current = Settings.hex(from: NSColor(cgColor: strokeColor) ?? .red)
         let colorsX = bg.minX + 12 + toolsWidth + sep
-        for (i, preset) in presets.enumerated() {
+        for (i, hex) in presets.enumerated() {
             let r = NSRect(x: colorsX + CGFloat(i) * (d + gap), y: bg.minY + 8, width: d, height: d)
-            NSColor(cgColor: Settings.color(hex: preset.hex))?.setFill()
+            NSColor(cgColor: Settings.color(hex: hex))?.setFill()
             NSBezierPath(ovalIn: r).fill()
             let ring = NSBezierPath(ovalIn: r.insetBy(dx: -3, dy: -3))
-            if preset.hex == current {
+            if hex == current {
                 ring.lineWidth = 2.5
                 NSColor.white.setStroke()
             } else {
@@ -585,7 +588,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             NSColor(white: 0, alpha: 0.85).setFill()
             NSBezierPath(roundedRect: badge, xRadius: badge.height / 2, yRadius: badge.height / 2).fill()
             num.draw(at: NSPoint(x: badge.midX - ns.width / 2, y: badge.minY + 0.5))
-            paletteRects.append((r.insetBy(dx: -4, dy: -4), preset.hex))
+            paletteRects.append((r.insetBy(dx: -4, dy: -4), hex))
         }
     }
 
@@ -859,9 +862,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                 // 영역 지정 전: 1 전체 복사, 2~4 모양 바꾸기
                 if let kind = ShapeKind.fromDigit(d) { controller?.setShape(kind) }
             case .annotating, .stroking:
-                // 영역 지정 후: 1~8 강조 색
-                let presets = Settings.presetColors
-                if d >= 1 && d <= presets.count { setStrokeColor(hex: presets[d - 1].hex) }
+                // 영역 지정 후: 1~4 내 색
+                if palette.indices.contains(d - 1) { setStrokeColor(hex: palette[d - 1]) }
             }
         }
     }

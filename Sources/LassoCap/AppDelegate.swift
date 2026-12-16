@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if let r = Updater.shared.available {
-            let up = NSMenuItem(title: "새 버전 \(r.version) 업데이트…", action: #selector(openSettings), keyEquivalent: "")
+            let up = NSMenuItem(title: "새 버전 \(r.version) 업데이트…", action: #selector(openUpdate), keyEquivalent: "")
             up.target = self
             up.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)
             menu.addItem(up)
@@ -88,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let equiv { item.keyEquivalentModifierMask = equiv.modifiers }
             item.target = self
             item.tag = kind.digit
+            item.image = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)
             menu.addItem(item)
         }
         menu.addItem(historyMenuItem())
@@ -96,18 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pause.target = self
         pause.state = paused ? .on : .off
         menu.addItem(pause)
-        let fill = NSMenuItem(title: "모양 바깥을 흰색으로 채우기", action: #selector(toggleFill), keyEquivalent: "")
-        fill.target = self
-        fill.state = Settings.shared.fillWhite ? .on : .off
-        menu.addItem(fill)
-        menu.addItem(colorMenuItem())
         menu.addItem(.separator())
-        let settings = NSMenuItem(title: "단축키 설정…", action: #selector(openSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: "설정…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
-        let perm = NSMenuItem(title: "화면 기록 권한 열기…", action: #selector(openPermission), keyEquivalent: "")
-        perm.target = self
-        menu.addItem(perm)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "LassoCap 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         menu.addItem(.separator())
@@ -226,70 +219,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func clearHistory() { CaptureHistory.shared.clear() }
 
-    @objc private func togglePause() {
+    @MainActor @objc private func togglePause() {
         Settings.shared.hotkeysPaused.toggle()
         applyHotkeys()
-    }
-
-    // MARK: 강조 색
-
-    private func colorMenuItem() -> NSMenuItem {
-        let current = Settings.shared.strokeColorHex
-        let item = NSMenuItem(title: "강조 브러시 색", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        var matched = false
-        for (i, preset) in Settings.presetColors.enumerated() {
-            let mi = NSMenuItem(title: "\(preset.name)   (오버레이에서 \(i + 1))",
-                                action: #selector(pickPreset(_:)), keyEquivalent: "")
-            mi.target = self
-            mi.representedObject = preset.hex
-            mi.image = swatch(hex: preset.hex)
-            if preset.hex == current { mi.state = .on; matched = true }
-            sub.addItem(mi)
-        }
-        sub.addItem(.separator())
-        let custom = NSMenuItem(title: matched ? "직접 고르기…" : "직접 고르기… (#\(current))",
-                                action: #selector(openColorPanel), keyEquivalent: "")
-        custom.target = self
-        if !matched { custom.state = .on; custom.image = swatch(hex: current) }
-        sub.addItem(custom)
-        item.submenu = sub
-        item.image = swatch(hex: current)
-        return item
-    }
-
-    private func swatch(hex: String) -> NSImage {
-        NSImage(size: NSSize(width: 14, height: 14), flipped: false) { r in
-            NSColor(cgColor: Settings.color(hex: hex))?.setFill()
-            let p = NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1))
-            p.fill()
-            NSColor(white: 0.5, alpha: 0.6).setStroke()
-            p.lineWidth = 0.5
-            p.stroke()
-            return true
-        }
-    }
-
-    @objc private func pickPreset(_ sender: NSMenuItem) {
-        if let hex = sender.representedObject as? String { Settings.shared.strokeColorHex = hex }
-    }
-
-    @objc private func openColorPanel() {
-        let panel = NSColorPanel.shared
-        panel.showsAlpha = false
-        panel.color = NSColor(cgColor: Settings.shared.strokeColor) ?? .red
-        panel.setTarget(self)
-        panel.setAction(#selector(colorPanelChanged(_:)))
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-    }
-
-    @objc private func colorPanelChanged(_ sender: NSColorPanel) {
-        Settings.shared.strokeColorHex = Settings.hex(from: sender.color)
-    }
-
-    @objc private func toggleFill() {
-        Settings.shared.fillWhite.toggle()
+        settingsWC?.model.reload()
     }
 
     /// 이미 실행 중인데 Finder·Spotlight 에서 다시 열면 설정 창을 띄운다.
@@ -299,11 +232,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
-    @objc func openSettings() {
+    @MainActor @objc func openSettings() { showSettings() }
+
+    @MainActor @objc private func openUpdate() { showSettings(.about) }
+
+    @MainActor private func showSettings(_ tab: SettingsTab? = nil) {
         if settingsWC == nil {
-            settingsWC = SettingsWindowController(onChange: { [weak self] in self?.applyHotkeys() })
+            settingsWC = SettingsWindowController(register: { HotkeyManager.shared.registerAll() },
+                                                  unregister: { HotkeyManager.shared.unregisterAll() })
         }
-        settingsWC?.present()
+        settingsWC?.present(tab)
     }
 
     @objc private func openPermission() {

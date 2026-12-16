@@ -23,6 +23,41 @@ enum ShapeKind: String, CaseIterable, Codable {
         }
     }
 
+    /// 설정 창 원형 칸에 들어가는 짧은 이름
+    var shortTitle: String {
+        switch self {
+        case .combine: return "합치기"
+        case .recapture: return "전/후 비교"
+        default: return title
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .fullscreen: return "display"
+        case .rectangle: return "rectangle.dashed"
+        case .ellipse: return "circle.dashed"
+        case .freeform: return "lasso"
+        case .combine: return "rectangle.split.2x1"
+        case .recapture: return "arrow.triangle.2.circlepath"
+        case .window: return "macwindow"
+        case .record: return "video"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .fullscreen: return "마우스가 있는 화면을 통째로 복사합니다."
+        case .rectangle: return "드래그한 사각형 영역을 복사합니다."
+        case .ellipse: return "드래그한 원 모양으로 복사합니다."
+        case .freeform: return "손으로 그린 모양 그대로 복사합니다."
+        case .combine: return "이미지 여러 장을 칸에 넣어 한 장으로 만듭니다."
+        case .recapture: return "마지막에 잡은 영역을 다시 찍어 이전 캡처와 나란히 놓습니다."
+        case .window: return "마우스를 올린 창을 클릭해 복사합니다."
+        case .record: return "영역을 맞춰 소리 없는 MP4 로 녹화합니다. 다시 누르면 시작과 멈춤입니다."
+        }
+    }
+
     /// 메뉴·설정 창에 쓰는 이름
     var menuTitle: String { isCaptureShape ? "\(title) 캡처" : title }
 
@@ -163,6 +198,9 @@ final class Settings {
             if kept.isEmpty { d.removeObject(forKey: "hotkeys") }
             else { d.set(try? JSONEncoder().encode(kept), forKey: "hotkeys") }
         }
+        if d.object(forKey: "palette") == nil {
+            palette = Settings.initialPalette(current: d.string(forKey: "strokeColorHex"))
+        }
         if version < Settings.hotkeysVersion { d.set(Settings.hotkeysVersion, forKey: "hotkeysVersion") }
     }
 
@@ -205,11 +243,54 @@ final class Settings {
         set { d.set(newValue, forKey: "hotkeysPaused") }
     }
 
-    /// 오버레이 팔레트·메뉴에 나오는 기본 색. 순서대로 오버레이에서 숫자 1~8 로 고른다.
-    static let presetColors: [(name: String, hex: String)] = [
-        ("빨강", "FF2626"), ("주황", "FF8A00"), ("노랑", "FFD600"), ("초록", "22C55E"),
-        ("파랑", "2F7BFF"), ("보라", "A855F7"), ("검정", "000000"), ("흰색", "FFFFFF"),
-    ]
+    /// 캡처 팔레트의 내 색 4칸(RRGGBB). 순서대로 오버레이에서 숫자 1~4 로 고르고, 설정 창에서 바꾼다.
+    static let defaultPalette = ["FF2626", "FFD600", "22C55E", "2F7BFF"]
+
+    /// 색이 8개이던 때 쓰던 색이 4칸에 없으면 1번 칸에 넣어 잃지 않게 한다.
+    static func initialPalette(current: String?) -> [String] {
+        var p = defaultPalette
+        if let current = current?.uppercased(), !p.contains(current) { p[0] = current }
+        return p
+    }
+
+    var palette: [String] {
+        get {
+            let saved = d.stringArray(forKey: "palette") ?? []
+            return saved.count == Settings.defaultPalette.count ? saved : Settings.defaultPalette
+        }
+        set { d.set(newValue.map { $0.uppercased() }, forKey: "palette") }
+    }
+
+    /// 한 칸의 색을 바꾼다. 지금 쓰는 색이 그 칸이면 같이 바뀐다.
+    func setPaletteColor(_ hex: String, at i: Int) {
+        var p = palette
+        guard p.indices.contains(i) else { return }
+        let wasCurrent = p[i] == strokeColorHex
+        p[i] = hex.uppercased()
+        palette = p
+        if wasCurrent || !p.contains(strokeColorHex) { strokeColorHex = hex }
+    }
+
+    var arrowStyle: ArrowStyle {
+        get { d.string(forKey: "arrowStyle").flatMap(ArrowStyle.init(rawValue:)) ?? .filled }
+        set { d.set(newValue.rawValue, forKey: "arrowStyle") }
+    }
+
+    /// 펜·네모·화살표 선 굵기
+    var lineWeight: LineWeight {
+        get { d.string(forKey: "lineWeight").flatMap(LineWeight.init(rawValue:)) ?? .normal }
+        set { d.set(newValue.rawValue, forKey: "lineWeight") }
+    }
+
+    /// 모자이크 한 칸 크기(point). 10 보다 작으면 가린 글자가 읽힐 수 있어 막는다.
+    static let mosaicRange: ClosedRange<Double> = 10...30
+    var mosaicBlock: Double {
+        get {
+            let v = d.object(forKey: "mosaicBlock") as? Double ?? Settings.mosaicRange.lowerBound
+            return min(max(v, Settings.mosaicRange.lowerBound), Settings.mosaicRange.upperBound)
+        }
+        set { d.set(newValue, forKey: "mosaicBlock") }
+    }
 
     /// 강조 브러시 색(RRGGBB). 마지막으로 쓴 색이 다음 캡처의 기본값이 된다.
     var strokeColorHex: String {
