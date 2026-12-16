@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var overlay: OverlayController?
     private var settingsWC: SettingsWindowController?
     private var capturing = false
+    private var wheel: WheelController?
     /// 화면 녹화: 녹화 창과 메뉴바 시간
     private var recorder: RecorderController?
     private var recordTimer: Timer?
@@ -32,7 +33,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
 
         HotkeyManager.shared.installHandler()
-        HotkeyManager.shared.onTrigger = { [weak self] kind in self?.startCapture(kind) }
+        HotkeyManager.shared.onTrigger = { [weak self] kind in
+            MainActor.assumeIsolated { self?.wheel?.close() }
+            self?.startCapture(kind)
+        }
+        HotkeyManager.shared.onWheel = { [weak self] down in
+            MainActor.assumeIsolated {
+                if down { self?.toggleWheel() } else { self?.wheel?.hotkeyReleased(at: NSEvent.mouseLocation) }
+            }
+        }
         applyHotkeys()
 
         Updater.shared.startAutomaticChecks()
@@ -109,8 +118,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent,
                               target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
                               action: UnsafeMutablePointer<Selector?>) -> Bool {
-        guard !Settings.shared.hotkeysPaused,
-              let kind = Settings.shared.hotkeys.first(where: { $0.value.matches(event) })?.key else { return false }
+        guard !Settings.shared.hotkeysPaused else { return false }
+        if Settings.shared.wheelHotkey?.matches(event) == true {
+            target.pointee = self
+            action.pointee = #selector(openWheelFromMenuKey(_:))
+            return true
+        }
+        guard let kind = Settings.shared.hotkeys.first(where: { $0.value.matches(event) })?.key else { return false }
         menuKeyKind = kind
         target.pointee = self
         action.pointee = #selector(captureFromMenuKey(_:))
@@ -121,6 +135,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let kind = menuKeyKind else { return }
         menuKeyKind = nil
         startCaptureAfterMenu(kind)
+    }
+
+    // MARK: 원형 메뉴
+
+    @MainActor @objc private func openWheelFromMenuKey(_ sender: Any?) {
+        DispatchQueue.main.async { self.toggleWheel() }   // 메뉴가 닫힌 뒤에 키를 받게
+    }
+
+    /// 원형 메뉴를 열고, 떠 있으면 닫는다. 캡처 화면이 떠 있는 동안에는 열지 않는다(숫자·도구로 바로 고를 수 있다).
+    @MainActor private func toggleWheel() {
+        if let wheel { wheel.close(); return }
+        guard overlay == nil, !capturing else { return }
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        let w = WheelController(mouse: mouse, screen: screen)
+        w.onClose = { [weak self] in self?.wheel = nil }
+        // 막 닫힌 원형 메뉴가 화면에서 사라지기 전에 찍힐 수 있어 우리 막을 빼고 찍는다
+        w.onPick = { [weak self] in self?.startCapture($0, hidingOverlay: true) }
+        wheel = w
+        w.show()
     }
 
     private var combine: CombineController?
@@ -236,8 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applyHotkeys() {
         let failed = HotkeyManager.shared.registerAll()
         guard !failed.isEmpty else { return }
-        let hotkeys = Settings.shared.hotkeys
-        let list = failed.map { "\($0.menuTitle) (\(hotkeys[$0]?.display ?? "?"))" }.joined(separator: ", ")
+        let list = failed.joined(separator: ", ")
         let a = NSAlert()
         a.messageText = "단축키를 등록하지 못했습니다"
         a.informativeText = "\(list)\n다른 앱이 이미 쓰고 있을 수 있습니다. 설정에서 다른 조합으로 바꿔 주세요."
@@ -247,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 캡처
 
-    private func startCapture(_ kind: ShapeKind) {
+    private func startCapture(_ kind: ShapeKind, hidingOverlay: Bool = false) {
         if kind == .record {
             toggleRecorder()
             return
@@ -257,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if kind == .recapture {
-            recapture()
+            recapture(hidingOverlay: hidingOverlay)
             return
         }
         if let overlay {
@@ -280,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task { @MainActor in
             defer { self.capturing = false }
             do {
-                let shots = try await ScreenGrabber.captureAll(excludingOverlay: early != nil || self.recorder?.isVisible == true)
+                let shots = try await ScreenGrabber.captureAll(excludingOverlay: hidingOverlay || early != nil || self.recorder?.isVisible == true)
                 if let early {
                     early.fill(shots)
                     early.becomeActive()
@@ -311,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// ⌥6: 마지막에 잡은 영역을 지금 화면에서 다시 잡아 둔 채 오버레이를 연다.
     /// 강조하고 Enter 하면 이전 캡처(왼쪽)와 이번 캡처(오른쪽)를 합치기 창에 넣는다.
-    private func recapture() {
+    private func recapture(hidingOverlay: Bool) {
         if overlay != nil { return }
         guard let region = CaptureHistory.shared.lastRegion,
               let before = CaptureHistory.shared.lastRegionRecord?.image else {
@@ -327,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task { @MainActor in
             defer { self.capturing = false }
             do {
-                let shots = try await ScreenGrabber.captureAll()
+                let shots = try await ScreenGrabber.captureAll(excludingOverlay: hidingOverlay)
                 guard shots.contains(where: { $0.screen.displayID == region.displayID }) else {
                     CopyToast.show(title: "그 화면을 찾을 수 없습니다", detail: "지난 캡처를 한 모니터가 연결돼 있지 않습니다",
                                    duration: 2.2, symbol: "display")

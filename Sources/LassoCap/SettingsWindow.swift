@@ -36,6 +36,9 @@ final class SettingsModel: ObservableObject {
 
     @Published var tab: SettingsTab = .actions
     @Published private(set) var kind: ShapeKind = .rectangle
+    /// 원 가운데(원형 메뉴 단축키)를 골랐는지. 고른 동안 kind 는 쓰지 않는다.
+    @Published private(set) var wheelSelected = false
+    @Published private(set) var wheelHotkey: KeyCombo?
     @Published private(set) var hotkeys: [ShapeKind: KeyCombo] = [:]
     @Published private(set) var paused = false
     @Published private(set) var recording = false
@@ -63,11 +66,11 @@ final class SettingsModel: ObservableObject {
     /// 한 번에 바꾸기 직전 단축키(되돌리기용)
     private var beforeBulk: [ShapeKind: KeyCombo]?
     /// 전역 단축키를 다시 등록하고, 등록하지 못한 기능을 돌려준다.
-    private let register: () -> [ShapeKind]
+    private let register: () -> [String]
     private let unregister: () -> Void
     private var observer: NSObjectProtocol?
 
-    init(register: @escaping () -> [ShapeKind], unregister: @escaping () -> Void) {
+    init(register: @escaping () -> [String], unregister: @escaping () -> Void) {
         self.register = register
         self.unregister = unregister
         reload()
@@ -83,6 +86,7 @@ final class SettingsModel: ObservableObject {
         loading = true
         defer { loading = false }
         hotkeys = store.hotkeys
+        wheelHotkey = store.wheelHotkey
         paused = store.hotkeysPaused
         palette = store.palette
         strokeHex = store.strokeColorHex
@@ -102,8 +106,18 @@ final class SettingsModel: ObservableObject {
     func select(_ k: ShapeKind) {
         stopRecording()
         kind = k
+        wheelSelected = false
         note = nil
     }
+
+    func selectWheel() {
+        stopRecording()
+        wheelSelected = true
+        note = nil
+    }
+
+    /// 지금 고른 항목의 단축키
+    var currentCombo: KeyCombo? { wheelSelected ? wheelHotkey : hotkeys[kind] }
 
     func startRecording() {
         guard !recording else { return }
@@ -134,8 +148,10 @@ final class SettingsModel: ObservableObject {
     }
 
     func propose(_ combo: KeyCombo) {
-        if let other = hotkeys.first(where: { $0.key != kind && $0.value.sameKeys(as: combo) }) {
+        if let other = hotkeys.first(where: { (wheelSelected || $0.key != kind) && $0.value.sameKeys(as: combo) }) {
             note = .warning("\(combo.display) 는 이미 '\(other.key.menuTitle)'에 쓰고 있습니다.")
+        } else if !wheelSelected, wheelHotkey?.sameKeys(as: combo) == true {
+            note = .warning("\(combo.display) 는 이미 '원형 메뉴'에 쓰고 있습니다.")
         } else if let hit = Self.reserved.first(where: { $0.0 == combo.keyCode && $0.1 == combo.modifiers }) {
             note = .reserved(combo, hit.2)
         } else {
@@ -143,13 +159,24 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// 추천 조합을 원형 메뉴 단축키로 쓴다.
+    func useWheelPreset(_ combo: KeyCombo) {
+        selectWheel()
+        propose(combo)
+    }
+
     func useReserved() {
         if case .reserved(let combo, _) = note { save(combo) }
     }
 
     private func save(_ combo: KeyCombo) {
-        hotkeys[kind] = combo
-        store.hotkeys = hotkeys
+        if wheelSelected {
+            store.wheelHotkey = combo
+        } else {
+            hotkeys[kind] = combo
+            store.hotkeys = hotkeys
+        }
+        wheelHotkey = store.wheelHotkey
         recording = false
         note = nil
         applyHotkeys()
@@ -163,6 +190,7 @@ final class SettingsModel: ObservableObject {
         for k in all.keys { all[k]?.modifiers = UInt32(modifier) }
         hotkeys = all
         store.hotkeys = all
+        wheelHotkey = store.wheelHotkey
         note = .bulk("모두 \(all[.fullscreen]!.display)~8 로 바꿨습니다.")
         applyHotkeys()
     }
@@ -172,6 +200,7 @@ final class SettingsModel: ObservableObject {
         beforeBulk = nil
         hotkeys = before
         store.hotkeys = before
+        wheelHotkey = store.wheelHotkey
         note = nil
         applyHotkeys()
     }
@@ -186,13 +215,15 @@ final class SettingsModel: ObservableObject {
     private func applyHotkeys() {
         let failed = register()
         guard !failed.isEmpty else { return }
-        let list = failed.map { "\($0.shortTitle) \(hotkeys[$0]?.display ?? "")" }.joined(separator: ", ")
-        note = .warning("다른 앱이 쓰고 있어 등록하지 못했습니다: \(list)")
+        note = .warning("다른 앱이 쓰고 있어 등록하지 못했습니다: \(failed.joined(separator: ", "))")
     }
 
     /// 지금 조합이 다른 앱의 무엇을 막는지. 막는 게 없으면 nil.
     var sideEffect: String? {
-        guard let c = hotkeys[kind], Settings.defaultHotkeys.values.contains(where: { $0.keyCode == c.keyCode }) else { return nil }
+        if let c = currentCombo, c.keyCode == UInt32(kVK_ANSI_T), c.modifiers == UInt32(cmdKey) {
+            return "⌘T 는 브라우저의 새 탭 키이기도 합니다. 켜 둔 동안에는 LassoCap 이 먼저 받습니다."
+        }
+        guard let c = currentCombo, Settings.defaultHotkeys.values.contains(where: { $0.keyCode == c.keyCode }) else { return nil }
         if c.modifiers == UInt32(cmdKey) { return "\(c.display) 는 브라우저의 탭 이동 키이기도 합니다. 켜 둔 동안에는 LassoCap 이 먼저 받습니다." }
         if c.modifiers == UInt32(shiftKey) { return "켜 둔 동안에는 다른 앱에서 이 키의 기호(! @ # 등)를 입력할 수 없습니다." }
         return nil
@@ -309,7 +340,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let model: SettingsModel
 
     @MainActor
-    init(register: @escaping () -> [ShapeKind], unregister: @escaping () -> Void) {
+    init(register: @escaping () -> [String], unregister: @escaping () -> Void) {
         model = SettingsModel(register: register, unregister: unregister)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size),
                               styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)

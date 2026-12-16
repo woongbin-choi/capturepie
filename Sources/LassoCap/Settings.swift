@@ -200,7 +200,32 @@ final class Settings {
         }
     }
 
-    func resetHotkeys() { d.removeObject(forKey: "hotkeys") }
+    /// 원형 메뉴를 여는 단축키. 기본값 ⌥C(Capture).
+    static let defaultWheelHotkey = KeyCombo(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(optionKey), keyLabel: "C")
+
+    /// 설정 창에서 바로 고르는 추천 조합. 첫 번째가 기본값이다.
+    static let wheelPresets = [
+        defaultWheelHotkey,
+        KeyCombo(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(optionKey), keyLabel: "T"),
+        KeyCombo(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(cmdKey), keyLabel: "T"),
+    ]
+
+    /// 기능 단축키와 겹치면 기능 쪽이 이기고 원형 메뉴는 '없음'이 된다.
+    var wheelHotkey: KeyCombo? {
+        get {
+            let c = d.data(forKey: "wheelHotkey").flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) } ?? Settings.defaultWheelHotkey
+            return hotkeys.values.contains { $0.sameKeys(as: c) } ? nil : c
+        }
+        set {
+            if let newValue { d.set(try? JSONEncoder().encode(newValue), forKey: "wheelHotkey") }
+            else { d.removeObject(forKey: "wheelHotkey") }
+        }
+    }
+
+    func resetHotkeys() {
+        d.removeObject(forKey: "hotkeys")
+        wheelHotkey = nil
+    }
 
     /// 하루 한 번 새 버전 확인 (기본 켬)
     var autoCheckUpdates: Bool {

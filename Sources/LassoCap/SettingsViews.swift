@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-private enum Theme {
+enum Theme {
     static let accent = Color(red: 0.2, green: 0.9, blue: 0.6)
     static let fill = Color(red: 0.07, green: 0.56, blue: 0.39)
     static let base = Color(red: 0.11, green: 0.125, blue: 0.133)
@@ -102,46 +102,78 @@ struct RingSlice: Shape {
     }
 }
 
+/// 원의 한 칸. 설정 창과 원형 메뉴가 함께 쓴다.
+struct SliceFace: View {
+    let kind: ShapeKind
+    let combo: KeyCombo?
+    let on: Bool
+    var hover = false
+    var dimmed = false
+    let ring: CGFloat
+    let inner: CGFloat
+
+    var body: some View {
+        let count = ShapeKind.allCases.count, shape = RingSlice(index: kind.digit - 1, count: count, inner: inner)
+        let a = RingSlice.angle(kind.digit - 1, of: count), r = (ring / 2 + inner) / 2 + 6
+        ZStack {
+            shape.fill(on ? Theme.fill.opacity(0.5) : .white.opacity(hover ? 0.15 : 0.08))
+            shape.stroke(on ? Theme.accent : Theme.line, lineWidth: on ? 2 : 1)
+            VStack(spacing: 5) {
+                Image(systemName: kind.symbol).font(.system(size: 21)).frame(height: 24)
+                Text(kind.shortTitle).font(.system(size: 13, weight: .semibold))
+                Text(combo?.display ?? "없음").font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(dimmed ? Theme.dim : Theme.accent)
+            }
+            .offset(x: r * cos(a), y: r * sin(a))
+        }
+        .contentShape(shape)
+    }
+}
+
 private struct ActionsTab: View {
     @ObservedObject var model: SettingsModel
     @State private var hover: ShapeKind?
+    @State private var hoverWheel = false
     private let ring: CGFloat = 440, inner: CGFloat = 78
 
     var body: some View {
         HStack(spacing: 24) {
             ZStack {
                 ForEach(ShapeKind.allCases, id: \.self) { slice($0) }
-                VStack(spacing: 4) {
-                    Image(systemName: model.paused ? "pause.fill" : "lasso").font(.system(size: 22))
-                        .foregroundStyle(model.paused ? Theme.warn : Theme.accent)
-                    Text("LassoCap").font(.system(size: 15, weight: .semibold))
-                    Text(model.paused ? "일시정지됨" : "단축키 켜짐").font(.system(size: 11)).foregroundStyle(Theme.dim)
-                }
-                .frame(width: inner * 2 - 8, height: inner * 2 - 8)
-                .background(Circle().fill(Theme.well))
-                .accessibilityElement(children: .combine)
+                wheelButton
             }
             .frame(width: ring, height: ring)
             detail
         }
     }
 
-    private func slice(_ k: ShapeKind) -> some View {
-        let shape = RingSlice(index: k.digit - 1, count: ShapeKind.allCases.count, inner: inner)
-        let on = model.kind == k, a = RingSlice.angle(k.digit - 1, of: ShapeKind.allCases.count), r = (ring / 2 + inner) / 2 + 6
-        return Button { model.select(k) } label: {
-            ZStack {
-                shape.fill(on ? Theme.fill.opacity(0.5) : .white.opacity(hover == k ? 0.15 : 0.08))
-                shape.stroke(on ? Theme.accent : Theme.line, lineWidth: on ? 2 : 1)
-                VStack(spacing: 5) {
-                    Image(systemName: k.symbol).font(.system(size: 21)).frame(height: 24)
-                    Text(k.shortTitle).font(.system(size: 13, weight: .semibold))
-                    Text(model.hotkeys[k]?.display ?? "없음").font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(model.paused ? Theme.dim : Theme.accent)
-                }
-                .offset(x: r * cos(a), y: r * sin(a))
+    /// 가운데: 원형 메뉴를 여는 단축키
+    private var wheelButton: some View {
+        let on = model.wheelSelected
+        return Button { model.selectWheel() } label: {
+            VStack(spacing: 4) {
+                Image(systemName: model.paused ? "pause.fill" : "lasso").font(.system(size: 22))
+                    .foregroundStyle(model.paused ? Theme.warn : Theme.accent)
+                Text(model.paused ? "일시정지됨" : "원형 메뉴").font(.system(size: 13, weight: .semibold))
+                Text(model.wheelHotkey?.display ?? "없음").font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(model.paused ? Theme.dim : Theme.accent)
             }
-            .contentShape(shape)
+            .frame(width: inner * 2 - 8, height: inner * 2 - 8)
+            .background(Circle().fill(on ? Theme.fill.opacity(0.5) : Theme.well))
+            .background(Circle().fill(.white.opacity(hoverWheel ? 0.15 : 0)))
+            .overlay(Circle().stroke(on ? Theme.accent : Theme.line, lineWidth: on ? 2 : 1))
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hoverWheel = $0 }
+        .accessibilityLabel("원형 메뉴, 단축키 \(model.wheelHotkey?.display ?? "없음")")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func slice(_ k: ShapeKind) -> some View {
+        let on = !model.wheelSelected && model.kind == k
+        return Button { model.select(k) } label: {
+            SliceFace(kind: k, combo: model.hotkeys[k], on: on, hover: hover == k, dimmed: model.paused, ring: ring, inner: inner)
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 ? k : (hover == k ? nil : hover) }
@@ -149,19 +181,24 @@ private struct ActionsTab: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    private var detailTitle: String {
+        if model.wheelSelected { return "원형 메뉴" }
+        return model.kind == .recapture ? "같은 영역 다시 캡처" : model.kind.menuTitle
+    }
+
     private var detail: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: model.kind.symbol).font(.system(size: 26)).foregroundStyle(Theme.accent).frame(height: 30)
-                Text(model.kind == .recapture ? "같은 영역 다시 캡처" : model.kind.menuTitle).font(.system(size: 18, weight: .semibold))
-                Text(model.kind.summary).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: model.wheelSelected ? "circle.hexagongrid" : model.kind.symbol).font(.system(size: 26)).foregroundStyle(Theme.accent).frame(height: 30)
+                Text(detailTitle).font(.system(size: 18, weight: .semibold))
+                Text(model.wheelSelected ? "마우스 자리에 이 원을 띄웁니다. 클릭하거나, 누른 채 움직였다가 떼서 고릅니다." : model.kind.summary).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             }
             .frame(height: 112, alignment: .topLeading)
 
             Button { model.recording ? model.stopRecording() : model.startRecording() } label: {
                 Group {
                     if model.recording { Text("새 조합을 누르세요").font(.system(size: 14)) }
-                    else { Text(model.hotkeys[model.kind]?.display ?? "없음").font(.system(size: 24, weight: .medium)) }
+                    else { Text(model.currentCombo?.display ?? "없음").font(.system(size: 24, weight: .medium)) }
                 }
                 .frame(maxWidth: .infinity).frame(height: 56)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Theme.well))
@@ -174,11 +211,28 @@ private struct ActionsTab: View {
             noteView.font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
             Divider().overlay(Theme.line)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("한 번에 바꾸기")
-                HStack(spacing: 8) {
-                    SoftButton("⌥1~8") { model.setAll(modifier: optionKey) }
-                    SoftButton("⌘1~8") { model.setAll(modifier: cmdKey) }
+            if model.wheelSelected {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("추천 단축키")
+                    HStack(spacing: 8) {
+                        ForEach(Settings.wheelPresets, id: \.display) { c in
+                            SoftButton(c.display, primary: model.wheelHotkey?.sameKeys(as: c) == true) { model.useWheelPreset(c) }
+                        }
+                    }
+                }
+            } else {
+                HStack {
+                    Text("원형 메뉴 단축키")
+                    Spacer()
+                    SoftButton("\(model.wheelHotkey?.display ?? "없음")  바꾸기") { model.selectWheel() }.fixedSize()
+                }
+                Divider().overlay(Theme.line)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("한 번에 바꾸기")
+                    HStack(spacing: 8) {
+                        SoftButton("⌥1~8") { model.setAll(modifier: optionKey) }
+                        SoftButton("⌘1~8") { model.setAll(modifier: cmdKey) }
+                    }
                 }
             }
             Divider().overlay(Theme.line)

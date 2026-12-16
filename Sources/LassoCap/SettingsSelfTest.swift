@@ -11,8 +11,10 @@ enum SettingsSelfTest {
             print("\(ok ? "PASS" : "FAIL") 설정 \(name)")
         }
         let s = Settings.shared
+        let savedWheel = UserDefaults.standard.data(forKey: "wheelHotkey")
         let saved = (s.hotkeys, s.hotkeysPaused, s.palette, s.strokeColorHex, s.fillWhite, s.arrowStyle, s.lineWeight, s.mosaicBlock)
         defer {
+            UserDefaults.standard.set(savedWheel, forKey: "wheelHotkey")
             (s.hotkeys, s.hotkeysPaused, s.palette, s.strokeColorHex) = (saved.0, saved.1, saved.2, saved.3)
             (s.fillWhite, s.arrowStyle, s.lineWeight, s.mosaicBlock) = (saved.4, saved.5, saved.6, saved.7)
         }
@@ -23,7 +25,7 @@ enum SettingsSelfTest {
         (s.fillWhite, s.arrowStyle, s.lineWeight, s.mosaicBlock) = (true, .filled, .normal, 10)
 
         var registered = 0, unregistered = 0
-        var fail: [ShapeKind] = []
+        var fail: [String] = []
         let wc = SettingsWindowController(register: { registered += 1; return fail }, unregister: { unregistered += 1 })
         let m = wc.model
         guard let w = wc.window, let content = w.contentView else { return 1 }
@@ -76,13 +78,35 @@ enum SettingsSelfTest {
         let all = ShapeKind.allCases.allSatisfy { s.hotkeys[$0]?.display == "⌘\($0.digit)" }
         m.undoBulk()
         check("한 번에 바꾸고 되돌리기", all && s.hotkeys[.ellipse]?.display == "⇧⌘K" && s.hotkeys[.record]?.display == "⌥8")
-        fail = [.window]
+        fail = ["창 ⌥7"]
         m.setPaused(true)
         var told = false
         if case .warning(let t) = m.note { told = t.contains("⌥7") }
         check("등록 실패를 창 안에서 알림", told && s.hotkeysPaused)
         fail = []
         m.setPaused(false)
+
+        // MARK: 원형 메뉴 단축키
+        check("원형 메뉴 기본값 ⌥C", s.wheelHotkey?.display == "⌥C" && m.wheelHotkey?.display == "⌥C")
+        m.select(.window)
+        m.startRecording()
+        m.pressed(key(kVK_ANSI_C, [.option], "ç"))
+        check("기능에 원형 메뉴 조합은 안 받음", m.recording && s.hotkeys[.window]?.display == "⌥7")
+        m.selectWheel()
+        m.startRecording()
+        m.pressed(key(kVK_ANSI_7, [.option], "¶"))
+        let refused = m.recording && s.wheelHotkey?.display == "⌥C"
+        m.pressed(key(kVK_ANSI_3, [.command], "3"))
+        check("원형 메뉴 단축키를 바꾸고, 기능이 쓰는 조합은 안 받음", refused && !m.recording && s.wheelHotkey?.display == "⌘3" && s.hotkeys[.window]?.display == "⌥7")
+        m.setAll(modifier: cmdKey)
+        let yielded = s.wheelHotkey == nil && m.wheelHotkey == nil
+        m.undoBulk()
+        check("한 번에 바꾸다 겹치면 원형 메뉴가 비켜나고, 되돌리면 돌아옴", yielded && m.wheelHotkey?.display == "⌘3")
+
+        m.useWheelPreset(Settings.wheelPresets[2])
+        let cmdT = s.wheelHotkey?.display == "⌘T" && m.sideEffect?.contains("새 탭") == true
+        m.useWheelPreset(Settings.wheelPresets[0])
+        check("추천 조합: ⌘T 는 새 탭 안내와 함께 저장, 첫 번째는 기본값", cmdT && s.wheelHotkey == Settings.defaultWheelHotkey && m.sideEffect == nil)
 
         // MARK: 스타일
         check("옛 색이 4칸에 없으면 1번 칸에 남김", Settings.initialPalette(current: "a855f7") == ["A855F7", "FFD600", "22C55E", "2F7BFF"]
@@ -121,6 +145,10 @@ enum SettingsSelfTest {
         check("원의 맨 위 칸을 클릭하면 전체 화면이 골라짐", m.kind == .fullscreen)
         click(240 + 150, 302)
         check("원의 오른쪽 칸을 클릭하면 원이 골라짐", m.kind == .ellipse)
+        click(240, 302)
+        check("원의 가운데를 클릭하면 원형 메뉴가 골라짐", m.wheelSelected)
+        shot("settings-wheel.png")
+        click(240 + 150, 302)
         click(622, 234)
         let armed = m.recording
         shot("settings-recording.png")

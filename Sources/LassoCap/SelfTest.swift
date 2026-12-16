@@ -117,6 +117,7 @@ enum SelfTest {
         failures += MenuKeySelfTest.run()
         failures += RecorderSelfTest.run(outDir: outDir)
         failures += MainActor.assumeIsolated { SettingsSelfTest.run(outDir: outDir) }
+        failures += MainActor.assumeIsolated { WheelSelfTest.run(outDir: outDir) }
         print(failures == 0 ? "ALL PASS" : "\(failures) FAIL")
         return failures == 0 ? 0 : 1
     }
