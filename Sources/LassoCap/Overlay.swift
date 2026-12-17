@@ -231,7 +231,9 @@ final class OverlayView: NSView {
     private var lastUpWasTap = false
 
     private(set) var selection: CGPath?
-    private(set) var strokes: [Stroke] = []
+    private(set) var strokes: [Stroke] = [] {
+        didSet { linkHover = nil }   // 지우거나 되돌린 도형에 점이 남지 않게. 마우스가 움직이면 다시 찾는다.
+    }
     /// 창 캡처: 이 화면 좌표로 옮긴 창 자리(맨 앞 것부터)와 마우스가 올라간 창
     var windowRects: [CGRect] = []
     private(set) var hoverWindow: CGRect?
@@ -239,6 +241,10 @@ final class OverlayView: NSView {
     /// 네모·화살표·모자이크 드래그 시작점과 ⇧(정사각형)
     private var dragStart = CGPoint.zero
     private var dragSquare = false
+    /// 선·화살표를 클릭 두 번으로 그릴 때 먼저 누른 자리. 다음 클릭을 기다리는 중이 아니면 nil.
+    private(set) var linkStart: CGPoint?
+    /// 선·화살표 도구의 마우스 아래에 있어 붙을 수 있는 도형
+    private(set) var linkHover: CGRect?
     /// 설정 창의 스타일 탭에서 고른 값. 캡처를 시작할 때 읽는다.
     private let strokeWidth = Settings.shared.lineWeight.points
     private let arrowStyle = Settings.shared.arrowStyle
@@ -312,6 +318,19 @@ final class OverlayView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         updateHover(at: p)
         updateErase(at: p)
+        if linkStart != nil {
+            current = p
+            dragSquare = event.modifierFlags.contains(.shift)
+            needsDisplay = true
+        }
+        updateLinkHover(at: p)
+    }
+
+    private func updateLinkHover(at p: CGPoint) {
+        let next = tool.connects && selection != nil ? Annotations.linkTarget(at: p, in: strokes)?.rect : nil
+        guard next != linkHover else { return }
+        linkHover = next
+        needsDisplay = true
     }
 
     /// 지우개로 누르면 지워질 강조를 미리 표시한다. p 가 없으면 지금 마우스 위치.
@@ -366,10 +385,17 @@ final class OverlayView: NSView {
     func setTool(_ t: AnnotationTool) {
         commitText()
         tool = t
+        linkStart = nil
+        linkHover = nil
         if t.draws { Settings.shared.annotationTool = t }
         if t != .move { selectedIndex = nil }
         updateErase()
         window?.invalidateCursorRects(for: self)
+        needsDisplay = true
+    }
+
+    private func cancelLink() {
+        linkStart = nil
         needsDisplay = true
     }
 
@@ -393,7 +419,7 @@ final class OverlayView: NSView {
 
     /// 지금 드래그 중인 강조(아직 확정 전)
     private var pendingStroke: Stroke? {
-        guard phase == .stroking else { return nil }
+        guard phase == .stroking || linkStart != nil else { return nil }
         switch tool {
         case .pen:
             guard strokePoints.count > 1 else { return nil }
@@ -408,10 +434,14 @@ final class OverlayView: NSView {
             return Annotations.ellipse(dragStart, current, square: dragSquare, width: strokeWidth, color: strokeColor, pattern: linePattern)
         case .arrow, .line:
             guard hypot(current.x - dragStart.x, current.y - dragStart.y) >= 8 else { return nil }
-            let end = dragSquare ? Annotations.snapped(dragStart, current) : current
-            return tool == .line
-                ? Annotations.line(dragStart, end, width: strokeWidth, color: strokeColor, pattern: linePattern)
-                : Annotations.arrow(dragStart, end, width: strokeWidth, color: strokeColor, style: arrowStyle, pattern: linePattern)
+            var link = Link(a: dragStart, b: current, pattern: linePattern, arrowStyle: arrowStyle)
+            if dragSquare {
+                link.b = Annotations.snapped(dragStart, current)   // ⇧ 는 각도를 맞추는 대신 도형에 붙지 않는다
+            } else {
+                let t = Annotations.linkTargets(dragStart, current, clicked: linkStart != nil, in: strokes)
+                (link.from, link.to) = (t.from?.id, t.to?.id)
+            }
+            return Annotations.connector(tool, link, width: strokeWidth, color: strokeColor, in: strokes)
         case .highlighter:
             guard strokePoints.count > 1 else { return nil }
             return Annotations.highlighter(dragSquare ? Annotations.segment(dragStart, Annotations.snapped(dragStart, current))
@@ -510,6 +540,7 @@ final class OverlayView: NSView {
             Annotations.draw(all, in: ctx)
             ctx.restoreGState()
         }
+        drawAnchors(ctx)
         if let i = tool == .move ? selectedIndex : eraseIndex, strokes.indices.contains(i) {
             let r = strokes[i].bounds.insetBy(dx: -5, dy: -5)
             ctx.saveGState()
@@ -531,6 +562,26 @@ final class OverlayView: NSView {
         }
 
         drawHint()
+    }
+
+    /// 선이 붙을 도형의 네 변 가운데에 점을 찍어 보여 준다.
+    private func drawAnchors(_ ctx: CGContext) {
+        guard tool.connects, !dragSquare || (phase == .annotating && linkStart == nil) else { return }
+        var rects = [linkHover]
+        if phase == .stroking || linkStart != nil {
+            let t = Annotations.linkTargets(dragStart, current, clicked: linkStart != nil, in: strokes)
+            rects = [t.from?.rect, t.to?.rect]
+        }
+        ctx.saveGState()
+        ctx.setLineWidth(1.5)
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.setStrokeColor(CGColor(red: 0.2, green: 0.6, blue: 1, alpha: 1))
+        for p in rects.compactMap({ $0 }).flatMap(Annotations.anchors) {
+            let dot = CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)
+            ctx.fillEllipse(in: dot)
+            ctx.strokeEllipse(in: dot)
+        }
+        ctx.restoreGState()
     }
 
     private func strokeOutline(_ ctx: CGContext, _ p: CGPath) {
@@ -559,6 +610,8 @@ final class OverlayView: NSView {
         case .annotating, .stroking:
             if textBox != nil {
                 text = "글자 입력 중 · ⇧Enter 줄바꿈 · Enter 확정 · 아래 막대에서 글꼴·굵기·크기·색 · ESC 입력 취소"
+            } else if linkStart != nil {
+                text = "\(tool.title) · 이을 곳을 클릭 · ⇧ 45° 맞춤 · ESC/우클릭 취소"
             } else if tool == .erase {
                 text = "지우개 · 그린 것을 눌러서 하나씩 지우기 · V 이동 · Q~Y A~D 도구 · Enter/더블클릭 복사 · ⌘Z 되살리기"
             } else if tool == .move {
@@ -567,7 +620,7 @@ final class OverlayView: NSView {
             } else {
                 text = (note.map { "\($0)   " } ?? "")
                     + [tool.title, tool.hint, tool.usesPattern ? "F \(linePattern.title)" : nil,
-                       "V 이동 · X/우클릭 지우기 · Q~Y A~D 도구 · 1~4 색", tool == .number ? "Enter 복사" : "Enter/더블클릭 복사",
+                       "V 이동 · X/우클릭 지우기 · Q~Y A~D 도구 · 1~4 색", "Enter/더블클릭 복사",
                        "⌘Z 되돌리기 · ESC 취소"].compactMap { $0 }.joined(separator: " · ")
             }
         }
@@ -871,7 +924,13 @@ final class OverlayView: NSView {
                 return
             }
             if tool == .number {
-                // 누를 때마다 다음 번호를 그 자리에 찍는다. 빠르게 두 번 눌러도 복사가 아니라 두 개가 찍힌다.
+                // 누를 때마다 다음 번호를 그 자리에 찍는다.
+                // 같은 자리 더블클릭은 복사: 첫 클릭에 찍힌 번호는 원한 게 아니므로 빼고 복사한다.
+                if event.clickCount >= 2, let last = strokes.last, last.tool == .number, last.rect.contains(p) {
+                    undo()
+                    controller?.copy(from: self)
+                    return
+                }
                 pushUndo()
                 strokes.append(Annotations.number(Annotations.nextNumber(in: strokes), at: p, color: strokeColor))
                 selectedIndex = nil
@@ -894,7 +953,7 @@ final class OverlayView: NSView {
                 return
             }
             strokePoints = [p]
-            dragStart = p
+            dragStart = linkStart ?? p   // 한 곳을 먼저 눌러 뒀으면 거기서부터 잇는다
             current = p
             dragSquare = event.modifierFlags.contains(.shift)
             phase = .stroking
@@ -915,6 +974,7 @@ final class OverlayView: NSView {
     override func rightMouseDown(with event: NSEvent) {
         guard phase == .annotating else { return }
         commitText()
+        if linkStart != nil { cancelLink(); return }
         eraseStroke(at: convert(event.locationInWindow, from: nil))
     }
 
@@ -929,6 +989,7 @@ final class OverlayView: NSView {
             guard let base = moveBase, let i = selectedIndex, strokes.indices.contains(i) else { return }
             if !movePushed { pushUndo(); movePushed = true }
             strokes[i] = move(base, by: CGVector(dx: p.x - moveStart.x, dy: p.y - moveStart.y))
+            Annotations.relink(&strokes, to: base.id)
         case .stroking:
             current = p
             dragSquare = event.modifierFlags.contains(.shift)
@@ -971,6 +1032,8 @@ final class OverlayView: NSView {
         case .stroking:
             let made = pendingStroke
             lastUpWasTap = made == nil
+            // 선·화살표로 그냥 누르기만 했으면 그 자리를 시작점으로 잡아 둔다. 이미 잡아 뒀으면 이번 클릭으로 끝.
+            linkStart = made == nil && tool.connects && linkStart == nil ? dragStart : nil
             if let made { pushUndo(); strokes.append(made); selectedIndex = nil }
             strokePoints = []
             phase = .annotating
@@ -998,7 +1061,7 @@ final class OverlayView: NSView {
         if phase == .selecting {
             constrained = shiftConstrains(event)
             needsDisplay = true
-        } else if phase == .stroking {
+        } else if phase == .stroking || linkStart != nil {
             dragSquare = event.modifierFlags.contains(.shift)
             needsDisplay = true
         }
@@ -1009,6 +1072,7 @@ final class OverlayView: NSView {
         switch event.keyCode {
         case 53: // ESC
             if textBox != nil { cancelText(); return }
+            if linkStart != nil { cancelLink(); return }
             controller?.close()
             return
         case 36, 76: // Enter
@@ -1081,6 +1145,7 @@ final class OverlayView: NSView {
     /// 강조가 있으면 마지막 것을, 없으면 영역 선택 자체를 취소한다.
     private func undo() {
         if textBox != nil { cancelText(); return }
+        if linkStart != nil { cancelLink(); return }
         selectedIndex = nil
         eraseIndex = nil
         if let prev = undoStack.popLast() {

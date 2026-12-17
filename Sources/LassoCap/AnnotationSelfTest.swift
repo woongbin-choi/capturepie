@@ -489,6 +489,144 @@ enum AnnotationSelfTest {
             v.mouseMoved(with: mouse(.mouseMoved, CGPoint(x: 290, y: 195), w))
             return on && v.eraseIndex == nil
         }
+        // MARK: 도형끼리 잇기
+        /// 높이가 어긋난 네모 둘: 왼쪽 (110,110)~(150,150), 오른쪽 (230,130)~(290,190)
+        func twoBoxes(_ v: OverlayView, _ w: NSWindow) {
+            select(v, w)
+            v.setTool(.box)
+            drag(v, w, CGPoint(x: 110, y: 110), CGPoint(x: 150, y: 150)); drag(v, w, CGPoint(x: 230, y: 130), CGPoint(x: 290, y: 190))
+        }
+        func spans(_ s: Stroke?, _ a: CGPoint, _ b: CGPoint) -> Bool {
+            guard let r = s?.path.boundingBoxOfPath else { return false }
+            let want = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+            return abs(r.minX - want.minX) < 0.5 && abs(r.minY - want.minY) < 0.5 && abs(r.maxX - want.maxX) < 0.5 && abs(r.maxY - want.maxY) < 0.5
+        }
+        func snapshot(_ v: OverlayView, _ name: String) {
+            guard let bmp = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: bmp)
+            try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: (outDir as NSString).appendingPathComponent(name)))
+        }
+        let rightOfA = CGPoint(x: 150, y: 130), leftOfB = CGPoint(x: 230, y: 160)
+        check("네모 둘을 차례로 클릭하면 마주 보는 변 가운데끼리 이어짐, 미리보기·점 표시") { v, w, _, pb in
+            twoBoxes(v, w)
+            v.setTool(.line)
+            click(v, w, CGPoint(x: 120, y: 118))
+            let waiting = v.linkStart != nil && v.strokes.count == 2
+            v.mouseMoved(with: mouse(.mouseMoved, CGPoint(x: 280, y: 180), w))
+            snapshot(v, "annotate-link.png")
+            click(v, w, CGPoint(x: 280, y: 180))
+            return waiting && v.linkStart == nil && v.strokes.count == 3 && spans(v.strokes.last, rightOfA, leftOfB) && pb.data(forType: .png) == nil
+        }
+        check("네모에서 네모로 끌어도 가운데끼리, 화살표는 머리가 변에 닿음, 위아래로 놓이면 위아래 변") { v, w, _, _ in
+            twoBoxes(v, w)
+            v.setTool(.line); drag(v, w, CGPoint(x: 130, y: 125), CGPoint(x: 250, y: 140))
+            let line = spans(v.strokes.last, rightOfA, leftOfB)
+            v.setTool(.arrow); drag(v, w, CGPoint(x: 145, y: 112), CGPoint(x: 236, y: 185))
+            let tip = v.strokes.last?.head.map { $0.boundingBoxOfPath.maxX } ?? 0
+            return line && abs(tip - 230) < 0.5
+        }
+        check("직각으로만 꺾임: 나란하면 곧게, 어긋나면 ㄹ, 비스듬히 놓이면 ㄱ, 어디에 놓아도 네모를 안 가로지름") { _, _, _, _ in
+            let a = CGRect(x: 200, y: 200, width: 80, height: 40)
+            func bends(_ r: CGRect) -> Int { Connector.route(a, r, stub: 26).count - 2 }
+            let shapes = bends(CGRect(x: 400, y: 203, width: 80, height: 40)) == 0          // 3pt 어긋남은 곧게
+                && Connector.route(a, CGRect(x: 400, y: 230, width: 80, height: 60), stub: 26)
+                    == [CGPoint(x: 280, y: 220), CGPoint(x: 340, y: 220), CGPoint(x: 340, y: 260), CGPoint(x: 400, y: 260)]
+                && bends(CGRect(x: 330, y: 400, width: 30, height: 200)) == 1
+            var bad = 0
+            for x in stride(from: CGFloat(0), through: 480, by: 7) {
+                for y in stride(from: CGFloat(0), through: 440, by: 7) {
+                    let b = CGRect(x: x, y: y, width: 60, height: 90)
+                    if a.insetBy(dx: -3, dy: -3).intersects(b) { continue }
+                    let p = Connector.route(a, b, stub: 26)
+                    let square = zip(p, p.dropFirst()).allSatisfy { abs($0.x - $1.x) < 0.01 || abs($0.y - $1.y) < 0.01 }
+                    let through = zip(p, p.dropFirst()).contains { s, e in
+                        (0...20).contains { k in
+                            let t = CGFloat(k) / 20, q = CGPoint(x: s.x + (e.x - s.x) * t, y: s.y + (e.y - s.y) * t)
+                            return a.insetBy(dx: 2, dy: 2).contains(q) || b.insetBy(dx: 2, dy: 2).contains(q)
+                        }
+                    }
+                    if !square || through { bad += 1 }
+                }
+            }
+            return shapes && bad == 0
+        }
+        check("여러 배치 그림") { v, w, _, _ in
+            v.preselect(CGPath(rect: CGRect(x: 20, y: 20, width: 760, height: 420), transform: nil), shape: .rectangle)
+            let pairs: [(CGRect, CGRect)] = [
+                (CGRect(x: 40, y: 300, width: 120, height: 90), CGRect(x: 260, y: 190, width: 180, height: 140)),
+                (CGRect(x: 40, y: 60, width: 60, height: 40), CGRect(x: 180, y: 130, width: 50, height: 40)),
+                (CGRect(x: 500, y: 330, width: 60, height: 60), CGRect(x: 540, y: 180, width: 90, height: 60)),
+                (CGRect(x: 300, y: 50, width: 80, height: 50), CGRect(x: 480, y: 52, width: 80, height: 50)),
+                (CGRect(x: 660, y: 60, width: 40, height: 60), CGRect(x: 690, y: 260, width: 60, height: 120))]
+            for (i, (a, b)) in pairs.enumerated() {
+                v.setTool(i % 2 == 0 ? .box : .ellipse)
+                for r in [a, b] { drag(v, w, r.origin, CGPoint(x: r.maxX, y: r.maxY)) }
+                v.setTool(i == 3 ? .line : .arrow)
+                click(v, w, CGPoint(x: a.midX, y: a.midY)); click(v, w, CGPoint(x: b.midX, y: b.midY))
+            }
+            snapshot(v, "annotate-elbows.png")
+            return v.strokes.filter { $0.link?.elbow == true }.count == pairs.count
+        }
+        check("네모를 옮기면 이어진 선·화살표가 따라가고 ⌘Z 로 함께 돌아옴, 선을 끌면 떨어짐") { v, w, _, _ in
+            twoBoxes(v, w)
+            v.setTool(.arrow); drag(v, w, CGPoint(x: 130, y: 125), CGPoint(x: 250, y: 140))
+            let before = v.strokes[2].path
+            v.setTool(.move); drag(v, w, CGPoint(x: 230, y: 180), CGPoint(x: 220, y: 150))   // B 를 (-10,-30)
+            let tip = v.strokes[2].head?.boundingBoxOfPath.maxX ?? 0
+            let follows = abs(tip - 220) < 0.5 && v.strokes[2].path != before && v.strokes[1].rect.minX == 220
+            press(v, w, kVK_ANSI_Z, "ㅋ", flags: .command)
+            let back = v.strokes[2].path == before && v.strokes[1].rect.minX == 230
+            drag(v, w, CGPoint(x: 110, y: 130), CGPoint(x: 115, y: 170))                      // A 를 (5,40): 시작 쪽도 따라감
+            let start = v.strokes[2].link?.a ?? .zero
+            snapshot(v, "annotate-follow.png")
+            drag(v, w, CGPoint(x: 180, y: start.y), CGPoint(x: 180, y: start.y - 20))          // 선 자체를 끌기
+            let loose = v.strokes[2].path
+            drag(v, w, CGPoint(x: 230, y: 180), CGPoint(x: 235, y: 180))
+            return follows && back && start == CGPoint(x: 155, y: 170) && v.strokes[2].link == nil && v.strokes[2].path == loose
+        }
+        check("이어진 네모 하나를 지워도 선은 남고, 남은 네모만 따라감") { v, w, _, _ in
+            twoBoxes(v, w)
+            v.setTool(.line); drag(v, w, CGPoint(x: 130, y: 125), CGPoint(x: 250, y: 140))
+            v.rightMouseDown(with: mouse(.rightMouseDown, CGPoint(x: 290, y: 160), w))
+            guard v.strokes.map(\.tool) == [.box, .line] else { return false }
+            v.setTool(.move); drag(v, w, CGPoint(x: 110, y: 130), CGPoint(x: 110, y: 120))
+            return v.strokes[1].link?.b == leftOfB
+                && Annotations.anchors(of: v.strokes[0].rect).contains(v.strokes[1].link?.a ?? .zero) && v.strokes[0].rect.midY == 120
+        }
+        check("빈 곳 두 번 클릭도 선, 한쪽만 네모면 그쪽만 붙음, ⇧ 는 안 붙음") { v, w, _, _ in
+            twoBoxes(v, w)
+            v.setTool(.line)
+            click(v, w, CGPoint(x: 120, y: 190)); click(v, w, CGPoint(x: 200, y: 170))
+            let free = spans(v.strokes.last, CGPoint(x: 120, y: 190), CGPoint(x: 200, y: 170))
+            click(v, w, CGPoint(x: 190, y: 130)); click(v, w, CGPoint(x: 115, y: 115))
+            let one = spans(v.strokes.last, CGPoint(x: 190, y: 130), rightOfA)
+            drag(v, w, CGPoint(x: 155, y: 120), CGPoint(x: 225, y: 120), flags: .shift)
+            return free && one && spans(v.strokes.last, CGPoint(x: 155, y: 120), CGPoint(x: 225, y: 120))
+        }
+        check("큰 네모 안을 가리키거나 안에서 긋는 화살표는 그린 자리 그대로") { v, w, _, _ in
+            select(v, w)
+            v.setTool(.box); drag(v, w, CGPoint(x: 160, y: 110), CGPoint(x: 290, y: 190))
+            v.setTool(.line)
+            drag(v, w, CGPoint(x: 120, y: 120), CGPoint(x: 220, y: 140))
+            let into = spans(v.strokes.last, CGPoint(x: 120, y: 120), CGPoint(x: 220, y: 140))
+            drag(v, w, CGPoint(x: 165, y: 120), CGPoint(x: 250, y: 170))
+            return into && spans(v.strokes.last, CGPoint(x: 165, y: 120), CGPoint(x: 250, y: 170))
+        }
+        check("첫 클릭만 한 상태: ESC·⌘Z·우클릭·도구 전환으로 취소, 더블클릭은 그대로 복사") { v, w, _, pb in
+            twoBoxes(v, w)
+            v.setTool(.arrow)
+            let a = CGPoint(x: 120, y: 118)
+            var ok = true
+            for cancel in [{ press(v, w, kVK_Escape, "\u{1b}") }, { press(v, w, kVK_ANSI_Z, "ㅋ", flags: .command) },
+                           { v.rightMouseDown(with: mouse(.rightMouseDown, CGPoint(x: 110, y: 130), w)) }, { v.setTool(.arrow) }] {
+                click(v, w, a)
+                ok = ok && v.linkStart != nil
+                cancel()
+                ok = ok && v.linkStart == nil && v.strokes.count == 2 && v.selection != nil
+            }
+            click(v, w, a); click(v, w, a, clicks: 2)
+            return ok && pb.data(forType: .png) != nil && v.strokes.count == 2
+        }
         // MARK: 번호 스탬프
         check("Y(한글 ㅛ) → 번호 도구, 누를 때마다 1·2·3") { v, w, _, _ in
             select(v, w)
@@ -497,11 +635,21 @@ enum AnnotationSelfTest {
             for x in [130, 180, 230] { click(v, w, CGPoint(x: CGFloat(x), y: 150)) }
             return v.strokes.map { $0.text ?? "" } == ["1", "2", "3"] && v.strokes.allSatisfy { $0.tool == .number }
         }
-        check("번호 도구에서 빠르게 두 번 눌러도 복사가 아니라 두 개") { v, w, _, pb in
+        check("번호 도구에서 더블클릭: 첫 클릭에 찍힌 번호는 빼고 복사") { v, w, _, pb in
             select(v, w); v.setTool(.number)
-            click(v, w, CGPoint(x: 150, y: 150), clicks: 1)
-            click(v, w, CGPoint(x: 150, y: 150), clicks: 2)
-            return pb.data(forType: .png) == nil && v.strokes.count == 2
+            click(v, w, CGPoint(x: 150, y: 150))
+            click(v, w, CGPoint(x: 230, y: 150))
+            let before = v.strokes.count == 2 && pb.data(forType: .png) == nil
+            click(v, w, CGPoint(x: 231, y: 150), clicks: 2)
+            guard before, v.strokes.map({ $0.text ?? "" }) == ["1"],
+                  let data = pb.data(forType: .png), let rep = NSBitmapImageRep(data: data) else { return false }
+            return isRed(pixel(rep, CGPoint(x: 141, y: 150))) && !isRed(pixel(rep, CGPoint(x: 221, y: 150)))
+        }
+        check("번호 도구에서 떨어진 곳을 빠르게 이어 누르면 복사가 아니라 다음 번호") { v, w, _, pb in
+            select(v, w); v.setTool(.number)
+            click(v, w, CGPoint(x: 150, y: 150))
+            click(v, w, CGPoint(x: 200, y: 150), clicks: 2)
+            return pb.data(forType: .png) == nil && v.strokes.map { $0.text ?? "" } == ["1", "2"]
         }
         check("⌘Z 로 지우면 다음 번호도 되돌아감, 10 이상은 가로로 늘어남") { v, w, _, _ in
             select(v, w); v.setTool(.number)

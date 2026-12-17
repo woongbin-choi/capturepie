@@ -73,6 +73,9 @@ enum AnnotationTool: String, CaseIterable {
     /// 그리는 도구인지. 아니면(이동·지우개) 다음 캡처에 기억하지 않는다.
     var draws: Bool { self != .move && self != .erase }
 
+    /// 두 점을 잇는 도구. 끝이 네모·동그라미에 닿으면 변 가운데에 붙는다.
+    var connects: Bool { self == .arrow || self == .line }
+
     /// 선 종류(실선·점선)가 먹는 도구
     var usesPattern: Bool { [.box, .arrow, .line, .ellipse].contains(self) }
 
@@ -81,7 +84,7 @@ enum AnnotationTool: String, CaseIterable {
         switch self {
         case .box: return "⇧ 정사각형"
         case .ellipse: return "⇧ 정원"
-        case .arrow, .line: return "⇧ 45° 맞춤"
+        case .arrow, .line: return "끌거나 두 곳을 클릭 · ⇧ 45° 맞춤"
         case .highlighter: return "⇧ 반듯하게"
         case .number: return "누를 때마다 다음 번호"
         case .text: return "쓴 글자를 누르면 고치기"
@@ -158,6 +161,8 @@ enum LineWeight: String, CaseIterable {
 
 /// 강조 하나(펜 획·도형·화살표·글자·모자이크·번호). 좌표는 화면 point(좌하단 원점).
 struct Stroke {
+    /// 선이 이어진 도형을 찾는 이름표. 옮겨도 그대로다.
+    var id = UUID()
     var tool: AnnotationTool = .pen
     /// 펜·도형·화살표 몸통 선. 점선이면 이미 끊긴 경로다.
     var path: CGPath
@@ -172,6 +177,8 @@ struct Stroke {
     /// 모자이크: 작게 줄인 화면 조각을 rect 에 확대해서(보간 없이) 그린다
     var mosaic: CGImage? = nil
     var rect: CGRect = .zero
+    /// 선·화살표가 도형에 붙어 있으면 그 정보
+    var link: Link? = nil
 }
 
 extension Stroke {
@@ -186,7 +193,7 @@ extension Stroke {
         }
     }
 
-    /// 옮긴 사본. 모자이크는 그림을 따로 다시 만들어야 하므로 위치만 옮긴다.
+    /// 옮긴 사본. 이어진 선을 직접 끌면 도형에서 떨어진다. 모자이크는 그림을 따로 다시 만들어야 하므로 위치만 옮긴다.
     func moved(by d: CGVector) -> Stroke {
         var s = self
         var t = CGAffineTransform(translationX: d.dx, y: d.dy)
@@ -194,6 +201,7 @@ extension Stroke {
         if let h = head { s.head = h.copy(using: &t) }
         s.origin = CGPoint(x: origin.x + d.dx, y: origin.y + d.dy)
         s.rect = rect.offsetBy(dx: d.dx, dy: d.dy)
+        s.link = nil
         return s
     }
 
@@ -221,7 +229,11 @@ enum Annotations {
     }
 
     static func line(_ a: CGPoint, _ b: CGPoint, width: CGFloat, color: CGColor, pattern: LinePattern = .solid) -> Stroke {
-        Stroke(tool: .line, path: pattern.apply(to: segment(a, b), width: width), width: width, color: color)
+        line([a, b], width: width, color: color, pattern: pattern)
+    }
+
+    static func line(_ points: [CGPoint], width: CGFloat, color: CGColor, pattern: LinePattern) -> Stroke {
+        Stroke(tool: .line, path: pattern.apply(to: Connector.path(points), width: width), width: width, color: color)
     }
 
     /// 형광펜은 같은 굵기 설정에서 펜보다 이만큼 굵다 (보통 = 16pt, 본문 글자 한 줄 높이)
@@ -246,35 +258,108 @@ enum Annotations {
         return CGPoint(x: a.x + cos(angle) * len, y: a.y + sin(angle) * len)
     }
 
-    /// filled·double 은 몸통을 머리 밑까지만 긋고 머리를 채운 삼각형으로, open 은 머리도 선으로 긋는다.
+    // MARK: 도형끼리 잇기
+
+    /// 도형 테두리에서 이만큼 안이면 닿은 것으로 본다
+    static let linkReach: CGFloat = 14
+
+    /// 선이 붙는 자리: 네 변의 가운데 (동그라미도 위·아래·왼쪽·오른쪽 끝)
+    static func anchors(of r: CGRect) -> [CGPoint] {
+        [CGPoint(x: r.midX, y: r.maxY), CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.minX, y: r.midY), CGPoint(x: r.maxX, y: r.midY)]
+    }
+
+    /// p 가 안에 있거나 테두리에 닿은 네모·동그라미. 겹쳐 있으면 가장 작은 것.
+    static func linkTarget(at p: CGPoint, in strokes: [Stroke]) -> Stroke? {
+        strokes.filter { ($0.tool == .box || $0.tool == .ellipse) && $0.rect.insetBy(dx: -linkReach, dy: -linkReach).contains(p) }
+            .min { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
+    }
+
+    /// a→b 선의 양 끝이 붙을 도형. 한 도형 안에서 긋는 선은 붙이지 않는다.
+    /// 끌어서 그릴 때(clicked 가 false) 한쪽만 도형에 닿으면 테두리 근처일 때만 붙인다. 도형 안쪽의 무언가를 가리키는 화살표를 밀어내지 않으려고.
+    static func linkTargets(_ a: CGPoint, _ b: CGPoint, clicked: Bool, in strokes: [Stroke]) -> (from: Stroke?, to: Stroke?) {
+        let ra = linkTarget(at: a, in: strokes), rb = linkTarget(at: b, in: strokes)
+        if ra?.id == rb?.id { return (nil, nil) }
+        let from = ra.flatMap { $0.rect.contains(b) ? nil : $0 }, to = rb.flatMap { $0.rect.contains(a) ? nil : $0 }
+        if clicked || (from != nil && to != nil) { return (from, to) }
+        func nearEdge(_ s: Stroke?, _ p: CGPoint) -> Stroke? {
+            s.flatMap { $0.rect.insetBy(dx: linkReach, dy: linkReach).contains(p) ? nil : $0 }
+        }
+        return (nearEdge(from, a), nearEdge(to, b))
+    }
+
+    /// 서로 가장 가까운 두 점
+    static func nearest(_ from: [CGPoint], _ to: [CGPoint]) -> [CGPoint] {
+        var best: [CGPoint] = [], shortest = CGFloat.infinity
+        for p in from {
+            for q in to where hypot(q.x - p.x, q.y - p.y) < shortest { (best, shortest) = ([p, q], hypot(q.x - p.x, q.y - p.y)) }
+        }
+        return best
+    }
+
+    /// 선·화살표를 link 대로 긋는다. 양쪽이 도형이면 직각으로 꺾어서, 한쪽만이면 그 변 가운데로 곧게.
+    /// 이어져 있던 도형이 지워졌으면 그 끝은 있던 자리에 둔다. 이을 길이가 없으면 nil.
+    static func connector(_ tool: AnnotationTool, _ link: Link, width: CGFloat, color: CGColor, in strokes: [Stroke]) -> Stroke? {
+        func rect(_ id: UUID?, _ p: CGPoint) -> CGRect {
+            id.flatMap { id in strokes.first { $0.id == id }?.rect } ?? CGRect(origin: p, size: .zero)
+        }
+        let ra = rect(link.from, link.a), rb = rect(link.to, link.b)
+        // 화살표 머리가 마지막 꺾임 뒤에 다 들어가게
+        let points = link.elbow ? Connector.route(ra, rb, stub: max(20, width * 4.5 + 8)) : nearest(anchors(of: ra), anchors(of: rb))
+        guard let a = points.first, let b = points.last, a != b else { return nil }
+        var made = tool == .line ? line(points, width: width, color: color, pattern: link.pattern)
+            : arrow(points, width: width, color: color, style: link.arrowStyle, pattern: link.pattern)
+        if link.from != nil || link.to != nil {
+            made.link = link
+            (made.link!.a, made.link!.b) = (a, b)
+        }
+        return made
+    }
+
+    /// id 도형이 움직인 뒤 거기 이어진 선들을 다시 긋는다.
+    static func relink(_ strokes: inout [Stroke], to id: UUID) {
+        for i in strokes.indices {
+            let s = strokes[i]
+            guard let link = s.link, link.from == id || link.to == id,
+                  var made = connector(s.tool, link, width: s.width, color: s.color, in: strokes) else { continue }
+            made.id = s.id
+            strokes[i] = made
+        }
+    }
+
     static func arrow(_ a: CGPoint, _ b: CGPoint, width: CGFloat, color: CGColor, style: ArrowStyle = .filled,
                       pattern: LinePattern = .solid) -> Stroke {
-        let len = hypot(b.x - a.x, b.y - a.y)
-        let headLen = min(max(width * 4.5, 14), len * (style == .double ? 0.45 : 0.6))
-        let headHalf = headLen * 0.55
-        let ux = len > 0 ? (b.x - a.x) / len : 1, uy = len > 0 ? (b.y - a.y) / len : 0
-        /// 끝점 tip 에서 d 방향(몸통 쪽은 -d)으로 뾰족한 머리의 양 날개
-        func wings(_ tip: CGPoint, _ d: CGFloat) -> (CGPoint, CGPoint) {
-            let base = CGPoint(x: tip.x - d * ux * headLen, y: tip.y - d * uy * headLen)
-            return (CGPoint(x: base.x - uy * headHalf, y: base.y + ux * headHalf),
-                    CGPoint(x: base.x + uy * headHalf, y: base.y - ux * headHalf))
+        arrow([a, b], width: width, color: color, style: style, pattern: pattern)
+    }
+
+    /// points 를 차례로 지나는 화살표. filled·double 은 몸통을 머리 밑까지만 긋고 머리를 채운 삼각형으로, open 은 머리도 선으로 긋는다.
+    static func arrow(_ points: [CGPoint], width: CGFloat, color: CGColor, style: ArrowStyle, pattern: LinePattern) -> Stroke {
+        let n = points.count, a = points[0], b = points[n - 1]
+        /// 끝점 tip 에 달 머리. prev 는 바로 앞에 꺾인 자리.
+        func tipHead(_ tip: CGPoint, from prev: CGPoint) -> (wings: (CGPoint, CGPoint), neck: CGPoint) {
+            let len = hypot(tip.x - prev.x, tip.y - prev.y)
+            let ux = len > 0 ? (tip.x - prev.x) / len : 1, uy = len > 0 ? (tip.y - prev.y) / len : 0
+            let headLen = min(max(width * 4.5, 14), len * (style == .double && n == 2 ? 0.45 : 0.6))
+            let half = headLen * 0.55
+            let base = CGPoint(x: tip.x - ux * headLen, y: tip.y - uy * headLen)
+            return ((CGPoint(x: base.x - uy * half, y: base.y + ux * half), CGPoint(x: base.x + uy * half, y: base.y - ux * half)),
+                    CGPoint(x: tip.x - ux * headLen * 0.6, y: tip.y - uy * headLen * 0.6))
         }
+        let end = tipHead(b, from: points[n - 2]), begin = tipHead(a, from: points[1])
         // 점선은 몸통에만. 머리는 늘 실선이라야 방향이 읽힌다.
         let shaft = CGMutablePath()
         var head: CGMutablePath?
         if style == .open {
-            shaft.addPath(pattern.apply(to: segment(a, b), width: width))
-            let w = wings(b, 1)
-            shaft.move(to: w.0)
+            shaft.addPath(pattern.apply(to: Connector.path(points), width: width))
+            shaft.move(to: end.wings.0)
             shaft.addLine(to: b)
-            shaft.addLine(to: w.1)
+            shaft.addLine(to: end.wings.1)
         } else {
-            let inset = headLen * 0.6
-            shaft.addPath(pattern.apply(to: segment(style == .double ? CGPoint(x: a.x + ux * inset, y: a.y + uy * inset) : a,
-                                                    CGPoint(x: b.x - ux * inset, y: b.y - uy * inset)), width: width))
+            var body = points
+            body[n - 1] = end.neck
+            if style == .double { body[0] = begin.neck }
+            shaft.addPath(pattern.apply(to: Connector.path(body), width: width))
             let h = CGMutablePath()
-            for (tip, d) in style == .double ? [(b, CGFloat(1)), (a, CGFloat(-1))] : [(b, CGFloat(1))] {
-                let w = wings(tip, d)
+            for (tip, w) in style == .double ? [(b, end.wings), (a, begin.wings)] : [(b, end.wings)] {
                 h.addLines(between: [tip, w.0, w.1])
                 h.closeSubpath()
             }
