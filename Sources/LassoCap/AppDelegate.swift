@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 화면 녹화: 녹화 창과 메뉴바 시간
     private var recorder: RecorderController?
     private var recordTimer: Timer?
+    private var scroller: ScrollCaptureController?
     private var startingRecord = false
     private var stoppingRecord = false
 
@@ -287,6 +288,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             toggleRecorder()
             return
         }
+        if kind == .scroll {
+            MainActor.assumeIsolated { toggleScroll() }
+            return
+        }
         if kind == .combine {
             openCombine()
             return
@@ -381,6 +386,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.showPermissionAlert(error)
             }
         }
+    }
+
+    // MARK: 스크롤 캡처
+
+    /// ⌥9: 틀이 없으면 띄우고, 틀이 있으면 시작, 찍는 중이면 끝내고 복사한다.
+    @MainActor private func toggleScroll() {
+        if let scroller, scroller.isVisible { scroller.mainAction(); return }
+        if ScreenRecorder.shared.isRecording {
+            CopyToast.show(title: "녹화 중입니다", detail: "녹화를 멈춘 뒤 스크롤 캡처를 해 주세요", duration: 2.2, symbol: "video.fill")
+            return
+        }
+        overlay?.close()
+        recorder?.close()
+        let s = scroller ?? ScrollCaptureController()
+        s.onFinished = { img, screen, interrupted in
+            guard let img else {
+                CopyToast.show(title: "스크롤 캡처를 만들지 못했습니다", detail: "틀 안 화면이 찍히지 않았습니다",
+                               duration: 2.4, symbol: "exclamationmark.triangle")
+                return
+            }
+            let scale = screen?.backingScaleFactor ?? 2
+            ClipboardWriter.write(img, pointScale: scale)
+            CaptureHistory.shared.add(img, scale: scale, title: ShapeKind.scroll.title)
+            NSSound(named: "Pop")?.play()
+            if interrupted {
+                // 끊기기 전까지는 복사해 두고, 뒤가 빠졌다는 걸 분명히 알린다
+                CopyToast.show(title: "중간에 끊겼습니다 · 앞부분만 복사",
+                               detail: "\(Int((CGFloat(img.height) / scale).rounded()))pt 까지 · 천천히 굴리거나, 주황 테두리가 뜨면 조금 위로 굴려 주세요",
+                               on: screen, duration: 3.5, symbol: "exclamationmark.triangle")
+            } else {
+                CopyToast.show(detail: OverlayController.detail(title: ShapeKind.scroll.title, image: img, scale: scale), on: screen)
+            }
+        }
+        s.onError = { [weak self] error in
+            if error is RecordError {
+                CopyToast.show(title: "스크롤 캡처를 시작하지 못했습니다", detail: error.localizedDescription, duration: 3,
+                               symbol: "exclamationmark.triangle")
+            } else {
+                self?.showPermissionAlert(error)
+            }
+        }
+        scroller = s
+        s.show()
     }
 
     // MARK: 화면 녹화

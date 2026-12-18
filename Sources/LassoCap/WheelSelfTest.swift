@@ -16,11 +16,11 @@ enum WheelSelfTest {
         defer { ud.set(saved.0, forKey: "wheelCount"); ud.set(saved.1, forKey: "wheelSlots") }
         (st.wheelCount, st.wheelSlots) = (8, Settings.defaultWheelSlots)
         func at(_ k: ShapeKind, _ c: CGPoint, _ r: CGFloat = 140) -> CGPoint {
-            let a = CGFloat(RingSlice.angle(k.digit - 1, of: ShapeKind.allCases.count))
+            let a = CGFloat(RingSlice.angle(k.digit - 1, of: 8))
             return CGPoint(x: c.x + r * cos(a), y: c.y - r * sin(a))   // 그림은 위가 원점이라 y 를 뒤집는다
         }
         let o = CGPoint(x: 500, y: 500)
-        check("칸마다 그 방향의 기능", ShapeKind.allCases.allSatisfy { WheelGeometry.slot(at: at($0, o), center: o, count: 8) == $0.digit - 1 })
+        check("칸마다 그 방향의 기능", ShapeKind.allCases.prefix(8).allSatisfy { WheelGeometry.slot(at: at($0, o), center: o, count: 8) == $0.digit - 1 })
         check("가운데와 바깥은 안 골라짐, 누른 채면 멀리 가도 골라짐",
               WheelGeometry.slot(at: CGPoint(x: 530, y: 500), center: o, count: 8) == nil && WheelGeometry.slot(at: at(.ellipse, o, 400), center: o, count: 8) == nil
               && WheelGeometry.slot(at: at(.ellipse, o, 400), center: o, count: 8, outer: .infinity) == 2)

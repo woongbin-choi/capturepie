@@ -67,6 +67,8 @@ enum RecorderLayout {
 /// 녹화 창 패널. OverlayWindow 를 이어받아 캡처·녹화 어디에도 찍히지 않는다.
 final class RecorderPanel: OverlayWindow {
     var onEscape: (() -> Void)?
+    /// Enter(스크롤 캡처의 시작·완료)
+    var onReturn: (() -> Void)?
 
     convenience init() {
         self.init(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless, .nonactivatingPanel],
@@ -82,7 +84,9 @@ final class RecorderPanel: OverlayWindow {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onEscape?() } else { super.keyDown(with: event) }
+        if event.keyCode == 53 { onEscape?() }
+        else if event.keyCode == 36 || event.keyCode == 76, let onReturn { onReturn() }
+        else { super.keyDown(with: event) }
     }
 }
 
@@ -216,6 +220,8 @@ final class RecorderGlassView: NSView {
     var recording = false {
         didSet { closeButton.isHidden = recording; needsDisplay = true; window?.invalidateCursorRects(for: self) }
     }
+    /// 찍는 중 테두리 색(nil 이면 녹화의 빨강). 스크롤 캡처가 파랑·주황으로 쓴다.
+    var recordingTint: NSColor? { didSet { needsDisplay = true } }
     let closeButton = RecorderCloseButton(badge: true)
     private var dragStart: (mouse: CGPoint, frame: CGRect, edges: RecorderLayout.Edges)?
 
@@ -245,7 +251,8 @@ final class RecorderGlassView: NSView {
         let line = NSBezierPath(rect: bounds.insetBy(dx: 1, dy: 1))
         line.lineWidth = 2
         if recording {
-            NSColor(srgbRed: 1, green: 0.23, blue: 0.2, alpha: 1).setStroke()
+            (recordingTint ?? NSColor(srgbRed: 1, green: 0.23, blue: 0.2, alpha: 1)).setStroke()
+            if recordingTint != nil { line.lineWidth = 3 }
             line.stroke()
             return
         }

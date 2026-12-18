@@ -15,6 +15,12 @@ if args.count >= 3, args[1] == "--selftest-record" {
     RunLoop.main.run()
 }
 
+if args.count >= 3, args[1] == "--selftest-scroll" {
+    // 실제 화면에서 창을 굴려 가며 스크롤 캡처를 해 본다(화면 기록 권한 필요, 화면에 3초쯤 창이 뜬다)
+    Task { @MainActor in exit(await ScrollLiveSelfTest.run(dir: args[2])) }
+    RunLoop.main.run()
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

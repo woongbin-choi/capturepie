@@ -69,6 +69,7 @@ enum SelfTest {
         failures += HistorySelfTest.run(screen: screen, size: size, scale: scale)
         failures += FillSelfTest.run(screen: screen)
         failures += CombineSelfTest.run(outDir: outDir)
+        failures += ScrollSelfTest.run(outDir: outDir)
         failures += UpdateSelfTest.offline()
         // 전체 화면 결과 이미지(README 예시용)
         if let png = NSBitmapImageRep(cgImage: screen).representation(using: .png, properties: [:]) {

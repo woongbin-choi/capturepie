@@ -1,14 +1,15 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// 단축키로 여는 기능. 순서가 기본 단축키 숫자(1~8)다. 순서를 바꾸면 저장된 단축키 이전(migrateV2toV3)이 틀어지니 새 기능은 끝에 붙인다.
+/// 단축키로 여는 기능. 순서가 기본 단축키 숫자(1~9)다. 순서를 바꾸면 저장된 단축키 이전(migrateV2toV3)이 틀어지니 새 기능은 끝에 붙인다.
 /// fullscreen 은 영역 지정 없이 마우스가 있는 화면 전체를 바로 복사하고,
 /// combine 은 캡처가 아니라 이미지 여러 장을 칸에 넣어 합치는 창을 연다.
 /// recapture 는 마지막에 잡은 영역을 그대로 다시 찍어 이전 캡처와 나란히 합치기 창에 넣는다.
 /// window 는 마우스를 올린 창을 밝혀 두었다가 클릭하면 그 창 자리를 잡는다(드래그하면 사각형).
 /// record 는 녹화 창을 열고, 다시 누르면 시작, 녹화 중에 누르면 멈춘다.
+/// scroll 은 스크롤 캡처 틀을 열고, 다시 누르면 시작, 찍는 중에 누르면 끝내고 복사한다.
 enum ShapeKind: String, CaseIterable, Codable {
-    case fullscreen, rectangle, ellipse, freeform, combine, recapture, window, record
+    case fullscreen, rectangle, ellipse, freeform, combine, recapture, window, record, scroll
 
     var title: String {
         switch self {
@@ -20,6 +21,7 @@ enum ShapeKind: String, CaseIterable, Codable {
         case .recapture: return "같은 영역 다시 캡처 (전/후 비교)"
         case .window: return "창"
         case .record: return "화면 녹화"
+        case .scroll: return "스크롤 캡처"
         }
     }
 
@@ -28,6 +30,7 @@ enum ShapeKind: String, CaseIterable, Codable {
         switch self {
         case .combine: return "합치기"
         case .recapture: return "전/후 비교"
+        case .scroll: return "스크롤"
         default: return title
         }
     }
@@ -42,6 +45,7 @@ enum ShapeKind: String, CaseIterable, Codable {
         case .recapture: return "arrow.triangle.2.circlepath"
         case .window: return "macwindow"
         case .record: return "video"
+        case .scroll: return "scroll"
         }
     }
 
@@ -55,6 +59,7 @@ enum ShapeKind: String, CaseIterable, Codable {
         case .recapture: return "마지막에 잡은 영역을 다시 찍어 이전 캡처와 나란히 놓습니다."
         case .window: return "마우스를 올린 창을 클릭해 복사합니다."
         case .record: return "영역을 맞춰 소리 없는 MP4 로 녹화합니다. 다시 누르면 시작과 멈춤입니다."
+        case .scroll: return "틀 안을 아래로 굴리면 긴 화면을 한 장으로 이어 복사합니다."
         }
     }
 
@@ -62,7 +67,7 @@ enum ShapeKind: String, CaseIterable, Codable {
     var menuTitle: String { isCaptureShape ? "\(title) 캡처" : title }
 
     /// 오버레이에서 숫자로 고를 수 있는 캡처 모양인지
-    var isCaptureShape: Bool { self != .combine && self != .recapture && self != .record }
+    var isCaptureShape: Bool { self != .combine && self != .recapture && self != .record && self != .scroll }
 
     var digit: Int { ShapeKind.allCases.firstIndex(of: self)! + 1 }
 
@@ -141,7 +146,7 @@ final class Settings {
     static let shared = Settings()
     private let d = UserDefaults.standard
 
-    /// 기본값: ⌥1 전체 화면 · ⌥2 사각형 · ⌥3 원 · ⌥4 자유형 · ⌥5 합치기 · ⌥6 전/후 비교 · ⌥7 창 · ⌥8 화면 녹화.
+    /// 기본값: ⌥1 전체 화면 · ⌥2 사각형 · ⌥3 원 · ⌥4 자유형 · ⌥5 합치기 · ⌥6 전/후 비교 · ⌥7 창 · ⌥8 화면 녹화 · ⌥9 스크롤 캡처.
     /// ⌥(윈도우 배열 키보드의 Alt)+숫자는 거의 안 쓰는 특수문자(¡ ™ £ ¢ ∞ §)만 막는다.
     static let defaultHotkeys: [ShapeKind: KeyCombo] = [
         .fullscreen: KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(optionKey), keyLabel: "1"),
@@ -152,6 +157,7 @@ final class Settings {
         .recapture: KeyCombo(keyCode: UInt32(kVK_ANSI_6), modifiers: UInt32(optionKey), keyLabel: "6"),
         .window: KeyCombo(keyCode: UInt32(kVK_ANSI_7), modifiers: UInt32(optionKey), keyLabel: "7"),
         .record: KeyCombo(keyCode: UInt32(kVK_ANSI_8), modifiers: UInt32(optionKey), keyLabel: "8"),
+        .scroll: KeyCombo(keyCode: UInt32(kVK_ANSI_9), modifiers: UInt32(optionKey), keyLabel: "9"),
     ]
 
     /// 저장된 단축키 형식 버전.
@@ -232,7 +238,8 @@ final class Settings {
         set { d.set(newValue, forKey: "wheelCount") }
     }
 
-    static let defaultWheelSlots: [ShapeKind?] = ShapeKind.allCases
+    /// 처음 구성은 앞의 8개(스크롤 캡처는 설정에서 끌어다 넣는다)
+    static let defaultWheelSlots: [ShapeKind?] = Array(ShapeKind.allCases.prefix(8))
     /// 맨 위부터 시계 방향(2칸이면 왼쪽·오른쪽). nil 은 빈 칸이고, 같은 기능은 한 칸에만 있다.
     var wheelSlots: [ShapeKind?] {
         get {
