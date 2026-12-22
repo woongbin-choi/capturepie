@@ -81,8 +81,9 @@ struct SettingsView: View {
 
 /// 원을 count 개로 나눈 칸. 칸 사이 간격은 안쪽이나 바깥쪽이나 같은 너비이고 모서리는 둥글다.
 struct RingSlice: Shape {
-    let index: Int
-    let count: Int
+    /// 칸 가운데의 방향과 칸 너비의 절반(라디안)
+    let mid: Double
+    let half: Double
     let inner: CGFloat
     var gap: CGFloat = 8
     var corner: CGFloat = 8
@@ -91,7 +92,7 @@ struct RingSlice: Shape {
     static func angle(_ i: Int, of count: Int) -> Double { (count == 2 ? -Double.pi : -Double.pi / 2) + Double(i) * 2 * .pi / Double(count) }
 
     func path(in rect: CGRect) -> Path {
-        let c = CGPoint(x: rect.midX, y: rect.midY), mid = Self.angle(index, of: count), half = Double.pi / Double(count)
+        let c = CGPoint(x: rect.midX, y: rect.midY)
         // 둥근 모서리만큼 안쪽에 그린 뒤 그 굵기의 둥근 선으로 부풀린다
         let outer = min(rect.width, rect.height) / 2 - corner, inr = inner + corner, off = gap / 2 + corner
         let a = half - asin(off / outer), b = half - asin(off / inr)
@@ -104,9 +105,10 @@ struct RingSlice: Shape {
 }
 
 /// 원의 한 칸. 설정 창과 원형 메뉴가 함께 쓴다. kind 가 nil 이면 빈 칸.
-struct SliceFace: View {
-    let index: Int
-    let count: Int
+/// 방향과 너비가 애니메이션 값이라, 칸 수가 바뀌면 모양과 아이콘이 원을 따라 함께 움직인다.
+struct SliceFace: View, Animatable {
+    var mid: Double
+    var half: Double
     let kind: ShapeKind?
     let combo: KeyCombo?
     let on: Bool
@@ -117,9 +119,14 @@ struct SliceFace: View {
     let ring: CGFloat
     let inner: CGFloat
 
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(mid, half) }
+        set { (mid, half) = (newValue.first, newValue.second) }
+    }
+
     var body: some View {
-        let shape = RingSlice(index: index, count: count, inner: inner)
-        let a = RingSlice.angle(index, of: count), r = (ring / 2 + inner) / 2 + 6
+        let shape = RingSlice(mid: mid, half: half, inner: inner)
+        let a = mid, r = (ring / 2 + inner) / 2 + 6
         ZStack {
             shape.fill(on ? Theme.fill.opacity(0.5) : .white.opacity(hover ? 0.15 : kind == nil ? 0.03 : 0.08))
             shape.stroke(on ? Theme.accent : Theme.line, style: StrokeStyle(lineWidth: on ? 2 : 1, dash: kind == nil && !on ? [5, 5] : []))
@@ -145,6 +152,7 @@ private struct ActionsTab: View {
     @ObservedObject var model: SettingsModel
     @State private var hover: Int?
     @State private var hoverWheel = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 끌고 있는 기능. at 은 왼쪽 묶음(원 + 기능 목록) 안의 좌표.
     @State private var drag: (kind: ShapeKind, fromRing: Bool, at: CGPoint)?
     private let ring: CGFloat = 440, inner: CGFloat = 78
@@ -162,7 +170,7 @@ private struct ActionsTab: View {
         HStack(spacing: 24) {
             VStack(spacing: 14) {
                 ZStack {
-                    ForEach(0..<model.wheelCount, id: \.self) { slotView($0) }
+                    ForEach(0..<model.wheelCount, id: \.self) { slotView($0).transition(.opacity) }
                     wheelButton
                 }
                 .frame(width: ring, height: ring)
@@ -212,33 +220,44 @@ private struct ActionsTab: View {
     private var shelf: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                Text("칸 수")
-                HStack(spacing: 2) {
-                    ForEach(Settings.wheelCounts, id: \.self) { n in
-                        Button { model.setWheelCount(n) } label: {
-                            Text("\(n)").font(.system(size: 13, weight: .semibold)).frame(width: 36, height: 24)
-                                .background(Capsule().fill(model.wheelCount == n ? Theme.fill : .clear))
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(model.wheelCount == n ? .white : Theme.dim)
-                        .accessibilityLabel("\(n)칸")
-                        .accessibilityAddTraits(model.wheelCount == n ? .isSelected : [])
-                    }
-                }
-                .padding(3)
-                .background(Capsule().fill(Theme.well))
+                countStepper
                 Spacer()
                 if model.isDefaultWheel {
                     Text("끌어서 넣고, 밖으로 끌어서 빼기").font(.system(size: 12)).foregroundStyle(Theme.dim)
                 } else {
-                    Button("처음 구성으로") { model.resetWheel() }.buttonStyle(.plain)
+                    Button("처음 구성으로") { withAnimation(wheelMotion) { model.resetWheel() } }.buttonStyle(.plain)
                         .font(.system(size: 12)).foregroundStyle(Theme.dim)
                 }
             }
             .frame(height: 30)
             HStack(spacing: 4) { ForEach(ShapeKind.allCases, id: \.self) { tile($0) } }
         }
+    }
+
+    private var wheelMotion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.28) }
+
+    /// − 4칸 +
+    private var countStepper: some View {
+        HStack(spacing: 0) {
+            stepButton("minus", to: model.wheelCount - 1, label: "칸 줄이기")
+            Text("\(model.wheelCount)칸").font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(width: 40)
+                .contentTransition(.numericText())
+                .accessibilityLabel("칸 수 \(model.wheelCount)")
+            stepButton("plus", to: model.wheelCount + 1, label: "칸 늘리기")
+        }
+        .background(Capsule().fill(Theme.well))
+    }
+
+    private func stepButton(_ symbol: String, to n: Int, label: String) -> some View {
+        let ok = Settings.wheelCounts.contains(n)
+        return Button { withAnimation(wheelMotion) { model.setWheelCount(n) } } label: {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 38, height: 30)
+                .foregroundStyle(ok ? .white : Theme.dim.opacity(0.5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!ok)
+        .accessibilityLabel(label)
     }
 
     private func tile(_ k: ShapeKind) -> some View {
@@ -297,7 +316,7 @@ private struct ActionsTab: View {
         let on = drag != nil ? target == i : (k != nil && !model.wheelSelected && model.kind == k)
         let combo = k.flatMap { model.hotkeys[$0] }
         return Button(action: action) {
-            SliceFace(index: i, count: model.wheelCount, kind: k, combo: combo, on: on, hover: hover == i && drag == nil,
+            SliceFace(mid: RingSlice.angle(i, of: model.wheelCount), half: .pi / Double(model.wheelCount), kind: k, combo: combo, on: on, hover: hover == i && drag == nil,
                       dimmed: model.paused, showsPlus: true, ring: ring, inner: inner)
                 .opacity(drag?.fromRing == true && drag?.kind == k ? 0.4 : 1)
         }

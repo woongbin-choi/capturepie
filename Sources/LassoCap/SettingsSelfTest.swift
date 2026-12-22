@@ -157,8 +157,11 @@ enum SettingsSelfTest {
         m.removeFromWheel(.freeform)
         m.fillEmpty(1)
         check("빼고, 빈 칸을 누르면 고른 기능이 들어가고, 이미 있으면 그대로", filled && m.visibleSlots == [.fullscreen, nil, .window, .record])
-        m.setWheelCount(3)
-        check("없는 칸 수는 무시", m.wheelCount == 4)
+        m.setWheelCount(1)
+        m.setWheelCount(9)
+        check("2칸보다 적거나 8칸보다 많게는 안 됨", m.wheelCount == 4)
+        m.setWheelCount(5)
+        check("홀수 칸도 저장되고, 늘리면 숨었던 칸이 돌아옴", s.wheelCount == 5 && m.visibleSlots == Array(s.wheelSlots.prefix(5)) && m.visibleSlots.count == 5)
         UserDefaults.standard.set(["window", "window", "nope"], forKey: "wheelSlots")
         check("잘못 저장된 구성은 겹치거나 모르는 칸만 비움", s.wheelSlots == [.window, nil, nil, nil, nil, nil, nil, nil])
         m.resetWheel()
@@ -303,6 +306,18 @@ enum SettingsSelfTest {
         check("가운데에 놓으면 그대로", m.visibleSlots == [.record, .combine, .ellipse, .fullscreen])
         shot("settings-4.png")
         m.setWheelCount(2); shot("settings-2.png")
+        // 칸 수 단추: − 는 왼쪽 끝, + 는 그 오른쪽. 끝에서는 더 안 움직인다.
+        let minus = CGPoint(x: 39, y: 533), plus = CGPoint(x: 117, y: 533)
+        click(minus.x, minus.y)
+        let floor = m.wheelCount == 2
+        click(plus.x, plus.y)
+        let three = m.wheelCount == 3
+        shot("settings-3.png")
+        for _ in 0..<7 { click(plus.x, plus.y) }
+        let top = m.wheelCount == 8
+        click(minus.x, minus.y)
+        check("− + 단추로 한 칸씩, 2~8칸 사이에서만 바뀜", floor && three && top && m.wheelCount == 7)
+        shot("settings-7.png")
         m.resetWheel()
         m.tab = .style; shot("settings-style.png")
         // 막대는 카드 안에서 가운데. 위에서부터 머리 64 + 여백 16 + 제목 줄 뒤에 온다.

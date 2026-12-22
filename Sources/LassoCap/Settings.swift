@@ -229,7 +229,7 @@ final class Settings {
     }
 
     /// 원형 메뉴의 칸 수. 칸 구성은 늘 8칸을 저장하고 앞에서부터 이만큼만 쓴다(줄였다 늘리면 그대로 돌아온다).
-    static let wheelCounts = [2, 4, 6, 8]
+    static let wheelCounts = 2...8
     var wheelCount: Int {
         get {
             let n = d.integer(forKey: "wheelCount")

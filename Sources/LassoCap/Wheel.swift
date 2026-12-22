@@ -46,7 +46,7 @@ struct WheelFace: View {
             Circle().stroke(Theme.line, lineWidth: 1)
             ForEach(model.slots.indices, id: \.self) { i in
                 let k = model.slots[i]
-                SliceFace(index: i, count: model.slots.count, kind: k, combo: k.flatMap { model.hotkeys[$0] },
+                SliceFace(mid: RingSlice.angle(i, of: model.slots.count), half: .pi / Double(model.slots.count), kind: k, combo: k.flatMap { model.hotkeys[$0] },
                           on: k != nil && model.hover == k, ring: WheelGeometry.ring, inner: WheelGeometry.inner)
                     .frame(width: WheelGeometry.ring, height: WheelGeometry.ring)
                     .accessibilityElement(children: .ignore)

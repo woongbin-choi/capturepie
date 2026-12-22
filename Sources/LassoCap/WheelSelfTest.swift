@@ -24,7 +24,7 @@ enum WheelSelfTest {
         check("가운데와 바깥은 안 골라짐, 누른 채면 멀리 가도 골라짐",
               WheelGeometry.slot(at: CGPoint(x: 530, y: 500), center: o, count: 8) == nil && WheelGeometry.slot(at: at(.ellipse, o, 400), center: o, count: 8) == nil
               && WheelGeometry.slot(at: at(.ellipse, o, 400), center: o, count: 8, outer: .infinity) == 2)
-        check("2·4·6·8칸 모두 그림과 같은 방향이 골라짐", Settings.wheelCounts.allSatisfy { n in
+        check("2~8칸 모두 그림과 같은 방향이 골라짐", Settings.wheelCounts.allSatisfy { n in
             (0..<n).allSatisfy { i in
                 let a = CGFloat(RingSlice.angle(i, of: n))
                 return WheelGeometry.slot(at: CGPoint(x: o.x + 140 * cos(a), y: o.y - 140 * sin(a)), center: o, count: n) == i
