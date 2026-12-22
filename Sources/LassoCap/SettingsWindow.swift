@@ -47,7 +47,7 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var recording = false
     @Published private(set) var note: Note?
 
-    @Published private(set) var toolbarTools: [AnnotationTool] = AnnotationTool.allCases
+    @Published private(set) var toolbarTools: [AnnotationTool] = AnnotationTool.slots
     @Published private(set) var toolbarPattern = true
     /// 마지막 그리는 도구를 빼려다 막혔는지
     @Published private(set) var toolbarRefused = false
@@ -55,8 +55,8 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var strokeHex = ""
     @Published var fillWhite = true { didSet { if !loading { store.fillWhite = fillWhite } } }
     @Published var arrowStyle: ArrowStyle = .filled { didSet { if !loading { store.arrowStyle = arrowStyle } } }
-    @Published var linePattern: LinePattern = .solid { didSet { if !loading { store.linePattern = linePattern } } }
-    @Published var lineWeight: LineWeight = .normal { didSet { if !loading { store.lineWeight = lineWeight } } }
+    /// 스타일 탭에서 설정을 보고 있는 도구(툴바 칸 기준). nil 이면 결과 이미지.
+    @Published var styleTool: AnnotationTool? = .box
     @Published var mosaicBlock = 10.0 { didSet { if !loading { store.mosaicBlock = mosaicBlock } } }
 
     @Published private(set) var screenAllowed = false
@@ -105,8 +105,6 @@ final class SettingsModel: ObservableObject {
         strokeHex = store.strokeColorHex
         fillWhite = store.fillWhite
         arrowStyle = store.arrowStyle
-        lineWeight = store.lineWeight
-        linePattern = store.linePattern
         mosaicBlock = store.mosaicBlock
         autoCheck = store.autoCheckUpdates
         update = Updater.shared.state
@@ -293,10 +291,22 @@ final class SettingsModel: ObservableObject {
         store.wheelSlots = wheelSlots
     }
 
+    // MARK: 도구별 설정
+
+    /// 설정이 있는 도구들. 이동과 지우개는 정할 것이 없다.
+    static let styledTools: [AnnotationTool] = [.box, .arrow, .line, .pen, .highlighter, .text, .number, .stamp, .mosaic, .blur, .spotlight]
+
+    subscript<T>(_ key: KeyPath<Settings, T>) -> T { store[keyPath: key] }
+
+    /// 고르면 바로 저장하고 화면을 다시 그리는 값
+    func bind<T>(_ key: ReferenceWritableKeyPath<Settings, T>) -> Binding<T> {
+        Binding(get: { self.store[keyPath: key] }, set: { self.objectWillChange.send(); self.store[keyPath: key] = $0 })
+    }
+
     // MARK: 캡처 툴바 구성
 
     var toolbarLayout: ToolbarLayout { ToolbarLayout(toolCount: toolbarTools.count, showsPattern: toolbarPattern, colorCount: palette.count) }
-    var isDefaultToolbar: Bool { toolbarTools == AnnotationTool.allCases && toolbarPattern }
+    var isDefaultToolbar: Bool { toolbarTools == AnnotationTool.slots && toolbarPattern }
     /// 툴바에서 뺀 것들. 순서는 늘 처음 구성 순서.
     var toolbarRemoved: [ToolbarItem] { ToolbarItem.all.filter { !inToolbar($0) } }
 
@@ -339,7 +349,7 @@ final class SettingsModel: ObservableObject {
 
     func resetToolbar() {
         toolbarRefused = false
-        toolbarTools = AnnotationTool.allCases
+        toolbarTools = AnnotationTool.slots
         toolbarPattern = true
         saveToolbar()
     }

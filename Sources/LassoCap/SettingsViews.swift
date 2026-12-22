@@ -406,107 +406,261 @@ private struct ActionsTab: View {
 
 private struct StyleTab: View {
     @ObservedObject var model: SettingsModel
-    private var color: CGColor { Settings.color(hex: model.strokeHex) }
 
     var body: some View {
         VStack(spacing: 14) {
             ToolbarCard(model: model)
-            Card("선과 화살표", trailing: AnyView(Text(model.toolbarPattern ? "종류는 캡처 중에 F 로도 바꿉니다." : "").font(.system(size: 12)).foregroundStyle(Theme.dim))) {
-                HStack(spacing: 16) {
-                    sample
-                    VStack(spacing: 8) {
-                        row("굵기", LineWeight.allCases, title: \.title, picked: $model.lineWeight) { weight in
-                            line(width: weight.points, pattern: .solid)
-                        }
-                        row("종류", LinePattern.allCases, title: \.title, picked: $model.linePattern) { pattern in
-                            line(width: 3, pattern: pattern)
-                        }
-                        row("화살표", ArrowStyle.allCases, title: \.title, picked: $model.arrowStyle) { style in
-                            StylePreview.image(Self.choiceSize) { ctx in
-                                Annotations.draw([Annotations.arrow(CGPoint(x: 10, y: 10), CGPoint(x: 74, y: 10), width: 3,
-                                                                    color: color, style: style)], in: ctx)
-                            }
-                        }
-                    }
+            HStack(alignment: .top, spacing: 18) {
+                VStack(spacing: 0) {
+                    ForEach(SettingsModel.styledTools, id: \.self) { t in side(t.slotTitle, t.slotSymbol, t) }
+                    side("결과 이미지", "photo", nil)
                 }
+                .frame(width: 126)
+                ToolPane(model: model)
             }
-            HStack(spacing: 14) {
-                Card("모양 바깥") {
-                    HStack(spacing: 10) {
-                        Choice(title: "흰색", on: model.fillWhite) { model.fillWhite = true } preview: { outside(white: true) }
-                        Choice(title: "투명", on: !model.fillWhite) { model.fillWhite = false } preview: { outside(white: false) }
-                    }
-                }
-                .frame(width: 244)
-                HStack(spacing: 16) {
-                    StylePreview.mosaic(block: model.mosaicBlock).clipShape(RoundedRectangle(cornerRadius: 8))
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("모자이크 강도").font(.system(size: 15, weight: .semibold))
-                        Spacer(minLength: 0)
-                        Slider(value: $model.mosaicBlock, in: Settings.mosaicRange)
-                            .accessibilityLabel("모자이크 강도")
-                        HStack { Text("보통"); Spacer(); Text("강하게") }.font(.system(size: 12)).foregroundStyle(Theme.dim)
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.card))
-            }
+            .frame(height: 360)
+            .padding(16)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.card))
         }
-        .fixedSize(horizontal: false, vertical: true)   // 카드가 늘어나 속이 비지 않게
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private static let choiceSize = CGSize(width: 84, height: 20)
+    private func side(_ title: String, _ symbol: String, _ tool: AnnotationTool?) -> some View {
+        let on = model.styleTool == tool
+        return Button { model.styleTool = tool } label: {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 20)
+                    .environment(\.locale, Locale(identifier: "en"))
+                Text(title).font(.system(size: 13, weight: on ? .semibold : .regular))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 8).fill(on ? Theme.fill : .clear))
+            .frame(height: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(on ? .white : Theme.dim)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
 
-    private func line(width: CGFloat, pattern: LinePattern) -> some View {
-        StylePreview.image(Self.choiceSize) { ctx in
-            Annotations.draw([Annotations.line(CGPoint(x: 10, y: 10), CGPoint(x: 74, y: 10), width: width, color: color, pattern: pattern)], in: ctx)
+/// 고른 도구 하나의 미리보기와 설정
+private struct ToolPane: View {
+    @ObservedObject var model: SettingsModel
+    private var color: CGColor { Settings.color(hex: model.strokeHex) }
+    private static let sampleSize = CGSize(width: 564, height: 124), choiceSize = CGSize(width: 84, height: 20)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(model.styleTool?.slotTitle ?? "결과 이미지").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text(note).font(.system(size: 12)).foregroundStyle(Theme.dim)
+            }
+            sample
+                .frame(width: Self.sampleSize.width, height: Self.sampleSize.height)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.well))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            VStack(spacing: 8) { options }
+            Spacer(minLength: 0)
+        }
+        .frame(width: Self.sampleSize.width)
+    }
+
+    private var note: String {
+        switch model.styleTool {
+        case .box?: return "캡처 중에 도형과 채우기를 막대 아래에서 고릅니다."
+        case .arrow?, .line?: return model.toolbarPattern ? "종류는 캡처 중에 F 로도 바꿉니다." : ""
+        case .text?: return "캡처 중에 막대 아래에서도 바꿉니다."
+        case .stamp?: return "그림은 캡처 중에 막대 아래에서도 고릅니다."
+        case nil: return "원이나 자유형으로 잘랐을 때 모양의 바깥입니다."
+        default: return ""
         }
     }
 
-    /// 고른 굵기·종류·화살표가 모두 들어간 완성 모습
-    private var sample: some View {
-        StylePreview.image(CGSize(width: 200, height: 170)) { ctx in
-            let w = model.lineWeight.points, p = model.linePattern
-            Annotations.draw([
-                Annotations.box(CGPoint(x: 16, y: 100), CGPoint(x: 90, y: 154), square: false, width: w, color: color, pattern: p),
-                Annotations.ellipse(CGPoint(x: 110, y: 100), CGPoint(x: 184, y: 154), square: false, width: w, color: color, pattern: p),
-                Annotations.arrow(CGPoint(x: 20, y: 62), CGPoint(x: 180, y: 62), width: w, color: color, style: model.arrowStyle, pattern: p),
-                Annotations.line(CGPoint(x: 20, y: 24), CGPoint(x: 180, y: 24), width: w, color: color, pattern: p),
-            ], in: ctx)
+    // MARK: 정할 것
+
+    @ViewBuilder private var options: some View {
+        switch model.styleTool {
+        case .box?:
+            weight(.box)
+            pattern(.box)
+            row("채우기", FillStyle.allCases, title: \.title, picked: model.bind(\.fillStyle)) { f in
+                small { [Annotations.shape(.box, CGPoint(x: 26, y: 2), CGPoint(x: 58, y: 18), square: false, width: 2, color: color, fill: f)] }
+            }
+        case .arrow?:
+            weight(.arrow)
+            pattern(.arrow)
+            row("모양", ArrowStyle.allCases, title: \.title, picked: $model.arrowStyle) { style in
+                small { [Annotations.arrow(CGPoint(x: 10, y: 10), CGPoint(x: 74, y: 10), width: 3, color: color, style: style)] }
+            }
+        case .line?:
+            weight(.line)
+            pattern(.line)
+        case .pen?:
+            weight(.pen)
+        case .highlighter?:
+            row("굵기", LineWeight.allCases, title: \.title, picked: model.bind(\.[weight: .highlighter])) { w in
+                small { [Annotations.highlighter(Annotations.segment(CGPoint(x: 14, y: 10), CGPoint(x: 70, y: 10)), width: w.points * 0.7, color: color)] }
+            }
+        case .text?:
+            row("글꼴", TextFace.available, title: \.title, picked: model.bind(\.textStyle.face)) { glyph(TextStyle(face: $0, weight: .regular, size: $0 == .pen ? 22 : 15)) }
+            row("굵기", TextWeight.allCases, title: \.title, picked: model.bind(\.textStyle.weight)) {
+                glyph(TextStyle(face: model[\.textStyle].face, weight: $0, size: model[\.textStyle].face == .pen ? 22 : 15))
+            }
+            row("크기", TextStyle.sizes, title: \.label, picked: model.bind(\.textStyle.size)) {
+                glyph(TextStyle(face: .gothic, weight: .bold, size: 8 + $0 / 5))
+            }
+        case .number?:
+            size(.number)
+        case .stamp?:
+            HStack(spacing: 8) {
+                label("그림")
+                ForEach(StampKind.allCases, id: \.self) { k in
+                    Choice(title: k.title, on: model[\.stampKind] == k) { model.bind(\.stampKind).wrappedValue = k } preview: {
+                        Image(systemName: k.symbol).font(.system(size: 14, weight: .bold)).foregroundStyle(Color(cgColor: color)).frame(height: 20)
+                    }
+                }
+            }
+            size(.stamp)
+        case .mosaic?:
+            slider("강도", $model.mosaicBlock, Settings.mosaicRange, "보통", "강하게")
+        case .blur?:
+            slider("강도", model.bind(\.blurRadius), Settings.blurRange, "약하게", "강하게")
+        case .spotlight?:
+            row("모양", SpotShape.allCases, title: \.title, picked: model.bind(\.spotShape)) { s in
+                small { [Annotations.shape(s == .box ? .box : .ellipse, CGPoint(x: 26, y: 2), CGPoint(x: 58, y: 18), square: false, width: 2,
+                                           color: CGColor(gray: 1, alpha: 1), fill: .solid)] }
+            }
+            slider("어둡기", model.bind(\.spotDim), Settings.spotDimRange, "옅게", "짙게")
+        default:
+            row("바깥", [true, false], title: \.outsideTitle, picked: $model.fillWhite) { white in
+                StylePreview.image(CGSize(width: 96, height: 44)) { StylePreview.outside(white: white, CGSize(width: 96, height: 44), in: $0) }
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+            }
         }
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.well))
-        .accessibilityHidden(true)
+    }
+
+    private func label(_ s: String) -> some View {
+        Text(s).font(.system(size: 12)).foregroundStyle(Theme.dim).frame(width: 40, alignment: .leading)
     }
 
     private func row<T: Hashable, P: View>(_ name: String, _ items: [T], title: KeyPath<T, String>, picked: Binding<T>,
                                            @ViewBuilder preview: @escaping (T) -> P) -> some View {
         HStack(spacing: 8) {
-            Text(name).font(.system(size: 12)).foregroundStyle(Theme.dim).frame(width: 40, alignment: .leading)
+            label(name)
             ForEach(items, id: \.self) { item in
                 Choice(title: item[keyPath: title], on: picked.wrappedValue == item) { picked.wrappedValue = item } preview: { preview(item) }
             }
         }
     }
 
-    private func outside(white: Bool) -> some View {
-        StylePreview.image(CGSize(width: 96, height: 44)) { ctx in
-            if white {
-                ctx.setFillColor(gray: 1, alpha: 1)
-                ctx.fill(CGRect(x: 0, y: 0, width: 96, height: 44))
-            } else {
-                for y in 0..<7 { for x in 0..<14 {
-                    ctx.setFillColor(gray: (x + y) % 2 == 0 ? 0.55 : 0.42, alpha: 1)
-                    ctx.fill(CGRect(x: x * 7, y: y * 7, width: 7, height: 7))
-                } }
-            }
-            ctx.setFillColor(red: 0.42, green: 0.66, blue: 0.9, alpha: 1)
-            ctx.fillEllipse(in: CGRect(x: 12, y: 3, width: 72, height: 38))
+    private func small(_ strokes: () -> [Stroke]) -> some View {
+        let list = strokes()
+        return StylePreview.image(Self.choiceSize) { Annotations.draw(list, in: $0) }
+    }
+
+    private func weight(_ t: AnnotationTool) -> some View {
+        row("굵기", LineWeight.allCases, title: \.title, picked: model.bind(\.[weight: t])) { w in
+            small { [Annotations.line(CGPoint(x: 10, y: 10), CGPoint(x: 74, y: 10), width: w.points, color: color)] }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 5))
+    }
+
+    private func pattern(_ t: AnnotationTool) -> some View {
+        row("종류", LinePattern.allCases, title: \.title, picked: model.bind(\.[pattern: t])) { p in
+            small { [Annotations.line(CGPoint(x: 10, y: 10), CGPoint(x: 74, y: 10), width: 3, color: color, pattern: p)] }
+        }
+    }
+
+    private func size(_ t: AnnotationTool) -> some View {
+        row("크기", MarkSize.allCases, title: \.title, picked: model.bind(\.[markSize: t])) { s in
+            Circle().fill(Color(cgColor: color)).frame(width: 13 * s.scale, height: 13 * s.scale).frame(height: 20)
+        }
+    }
+
+    private func glyph(_ style: TextStyle) -> some View {
+        StylePreview.image(Self.choiceSize) { ctx in
+            let s = style.measure("가")
+            Annotations.draw([Annotations.text("가", topLeft: CGPoint(x: 42 - s.width / 2, y: 10 + s.height / 2), color: CGColor(gray: 1, alpha: 1), style: style)], in: ctx)
+        }
+    }
+
+    private func slider(_ name: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ low: String, _ high: String) -> some View {
+        HStack(spacing: 8) {
+            label(name)
+            VStack(spacing: 6) {
+                Slider(value: value, in: range).accessibilityLabel("\(model.styleTool?.title ?? "") \(name)")
+                HStack { Text(low); Spacer(); Text(high) }.font(.system(size: 12)).foregroundStyle(Theme.dim)
+            }
+        }
+        .padding(.top, 6)
+    }
+
+    // MARK: 미리보기
+
+    @ViewBuilder private var sample: some View {
+        switch model.styleTool {
+        case .mosaic?: StylePreview.mosaic(block: model.mosaicBlock)
+        case .blur?: StylePreview.covered { Annotations.blur($0, $1, screenImage: $2, screenSize: StylePreview.mosaicSize, radius: CGFloat(model[\.blurRadius])) }
+        case .spotlight?:
+            StylePreview.covered { _, _, _ in
+                Annotations.spotlight(CGPoint(x: 72, y: 56), CGPoint(x: 234, y: 104), square: false, shape: model[\.spotShape], dim: CGFloat(model[\.spotDim]))
+            }
+        case nil:
+            StylePreview.image(CGSize(width: 232, height: 100)) { StylePreview.outside(white: model.fillWhite, CGSize(width: 232, height: 100), in: $0) }
+        case let t?:
+            StylePreview.image(Self.sampleSize) { ctx in
+                if t == .highlighter {
+                    let style = TextStyle(size: 28), s = style.measure("형광펜으로 그은 글자")
+                    Annotations.draw([Annotations.text("형광펜으로 그은 글자", topLeft: CGPoint(x: 282 - s.width / 2, y: 62 + s.height / 2),
+                                                       color: CGColor(gray: 1, alpha: 1), style: style)], in: ctx)
+                }
+                Annotations.draw(strokes(t), in: ctx)
+            }
+        }
+    }
+
+    private func strokes(_ t: AnnotationTool) -> [Stroke] {
+        let w = model[\.[weight: t]].points, p = model[\.[pattern: t]]
+        switch t {
+        case .box:
+            return AnnotationTool.shapes.enumerated().map { i, shape in
+                let x = 24 + CGFloat(i) * 90
+                return Annotations.shape(shape, CGPoint(x: x, y: 30), CGPoint(x: x + 66, y: 94), square: false, width: w, color: color,
+                                         pattern: p, fill: model[\.fillStyle])
+            }
+        case .arrow:
+            return [Annotations.arrow(CGPoint(x: 40, y: 30), CGPoint(x: 240, y: 94), width: w, color: color, style: model.arrowStyle, pattern: p),
+                    Annotations.arrow([CGPoint(x: 310, y: 92), CGPoint(x: 420, y: 92), CGPoint(x: 420, y: 34), CGPoint(x: 524, y: 34)], width: w, color: color,
+                                      style: model.arrowStyle, pattern: p)]
+        case .line:
+            return [Annotations.line(CGPoint(x: 40, y: 62), CGPoint(x: 524, y: 62), width: w, color: color, pattern: p)]
+        case .pen, .highlighter:
+            let points: [CGPoint] = (0...50).map { i in
+                let k = CGFloat(i) / 50
+                if t == .highlighter { return CGPoint(x: 140 + k * 284, y: 62) }
+                let wave: CGFloat = sin(k * .pi * 5) * 34
+                return CGPoint(x: 60 + k * 444, y: 62 + wave * (1 - k * 0.5))
+            }
+            let path = smoothPath(points, closed: false)
+            return [t == .pen ? Stroke(path: path, width: w, color: color) : Annotations.highlighter(path, width: w, color: color)]
+        case .text:
+            let style = model[\.textStyle], s = style.measure("여기를 확인하세요")
+            return [Annotations.text("여기를 확인하세요", topLeft: CGPoint(x: 282 - s.width / 2, y: 62 + s.height / 2), color: color, style: style)]
+        case .number:
+            return (1...3).map { Annotations.number($0, at: CGPoint(x: 202 + CGFloat($0 - 1) * 80, y: 62), color: color, size: model[\.[markSize: t]]) }
+        case .stamp:
+            return [Annotations.stamp(model[\.stampKind], at: CGPoint(x: 282, y: 62), color: color, size: model[\.[markSize: t]])]
+        default:
+            return []
+        }
     }
 }
+
+private extension CGFloat { var label: String { "\(Int(self))" } }
+private extension Bool { var outsideTitle: String { self ? "흰색" : "투명" } }
 
 /// 캡처 툴바 구성. 실제 막대와 같은 크기로 그려 놓고 거기서 바로 끌어 넣고 뺀다.
 private struct ToolbarCard: View {
@@ -543,7 +697,7 @@ private struct ToolbarCard: View {
             if model.toolbarRefused {
                 Text("그리는 도구는 하나 이상 있어야 합니다.").foregroundStyle(Theme.warn)
             } else {
-                Text("끌어서 순서 바꾸기, 밖으로 끌어서 빼기, 색은 눌러서 바꾸기").foregroundStyle(Theme.dim)
+                Text("끌어서 순서 바꾸기, 밖으로 끌어서 빼기, 눌러서 설정하기").foregroundStyle(Theme.dim)
             }
             if model.palette != Settings.defaultPalette { link("기본 색으로") { model.resetColors() } }
             if !model.isDefaultToolbar { link("처음 구성으로") { model.resetToolbar() } }
@@ -577,9 +731,9 @@ private struct ToolbarCard: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// 버튼이라야 창이 뒤에 있을 때도 첫 끌기를 받는다. 누르기만 하면 아무 일도 없다.
+    /// 누르면 아래에 그 도구의 설정을 연다. 버튼이라야 창이 뒤에 있을 때도 첫 끌기를 받는다.
     private func cell(_ item: ToolbarItem, width: CGFloat) -> some View {
-        Button {} label: {
+        Button { if case .tool(let t) = item, SettingsModel.styledTools.contains(t) { model.styleTool = t } } label: {
             icon(item, size: 14)
                 .frame(width: width, height: ToolbarLayout.tool.height)
                 .overlay(alignment: .bottomTrailing) {
@@ -601,11 +755,11 @@ private struct ToolbarCard: View {
         switch item {
         case .tool(let t):
             // 글자 도구 그림이 한글에서 "가가"로 바뀌지 않게. 캡처 화면은 "Aa" 다.
-            Image(systemName: t.symbol).font(.system(size: size, weight: .semibold)).environment(\.locale, Locale(identifier: "en"))
+            Image(systemName: t.slotSymbol).font(.system(size: size, weight: .semibold)).environment(\.locale, Locale(identifier: "en"))
         case .pattern:
             StylePreview.image(CGSize(width: 38, height: 16)) { ctx in
                 Annotations.draw([Annotations.line(CGPoint(x: 4, y: 8), CGPoint(x: 34, y: 8), width: 2.5,
-                                                   color: CGColor(gray: 1, alpha: 1), pattern: model.linePattern)], in: ctx)
+                                                   color: CGColor(gray: 1, alpha: 1), pattern: model.styleTool.map { $0.usesPattern ? model[\.[pattern: $0]] : .solid } ?? .solid)], in: ctx)
             }
         }
     }
@@ -650,12 +804,15 @@ private struct ToolbarCard: View {
         .frame(height: 44)
     }
 
+    /// 뺀 것이 많아도 한 줄에 들어가게
+    private var tileWidth: CGFloat { min(54, (Self.width - 54) / CGFloat(max(model.toolbarRemoved.count, 1)) - 4) }
+
     private func tile(_ item: ToolbarItem) -> some View {
         VStack(spacing: 3) {
             icon(item, size: 13).frame(height: 17)
             Text(item.title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
         }
-        .frame(width: 54, height: 44)
+        .frame(width: tileWidth, height: 44)
         .background(RoundedRectangle(cornerRadius: 9).fill(.white.opacity(0.14)))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line))
         .contentShape(Rectangle())
@@ -714,17 +871,39 @@ enum StylePreview {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    static func mosaicImage(block: Double) -> CGImage? {
+    /// 견본 화면에 make(가릴 곳의 두 모서리, 견본)로 만든 것을 얹은 그림
+    static func coveredImage(_ make: (CGPoint, CGPoint, CGImage) -> Stroke?) -> CGImage? {
         guard let sample else { return nil }
         return render(mosaicSize) { ctx in
             ctx.draw(sample, in: CGRect(origin: .zero, size: mosaicSize))
-            if let s = Annotations.mosaic(CGPoint(x: 78, y: 10), CGPoint(x: 298, y: 102), screenImage: sample, screenSize: mosaicSize,
-                                          block: CGFloat(block)) { Annotations.draw([s], in: ctx) }
+            if let s = make(CGPoint(x: 78, y: 10), CGPoint(x: 298, y: 102), sample) { Annotations.draw([s], in: ctx) }
         }
     }
 
+    @ViewBuilder static func covered(_ make: (CGPoint, CGPoint, CGImage) -> Stroke?) -> some View {
+        if let img = coveredImage(make) { Image(decorative: img, scale: 2).clipShape(RoundedRectangle(cornerRadius: 8)) }
+    }
+
+    static func mosaicImage(block: Double) -> CGImage? {
+        coveredImage { Annotations.mosaic($0, $1, screenImage: $2, screenSize: mosaicSize, block: CGFloat(block)) }
+    }
+
+    /// 원으로 자른 그림의 바깥이 흰색인지 투명(바둑판)인지
+    static func outside(white: Bool, _ size: CGSize, in ctx: CGContext) {
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(CGRect(origin: .zero, size: size))
+        if !white {
+            for y in 0...Int(size.height / 7) { for x in 0...Int(size.width / 7) {
+                ctx.setFillColor(gray: (x + y) % 2 == 0 ? 0.55 : 0.42, alpha: 1)
+                ctx.fill(CGRect(x: x * 7, y: y * 7, width: 7, height: 7))
+            } }
+        }
+        ctx.setFillColor(red: 0.42, green: 0.66, blue: 0.9, alpha: 1)
+        ctx.fillEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: size.width / 8, dy: 3))
+    }
+
     @ViewBuilder static func mosaic(block: Double) -> some View {
-        if let img = mosaicImage(block: block) { Image(decorative: img, scale: 2) }
+        if let img = mosaicImage(block: block) { Image(decorative: img, scale: 2).clipShape(RoundedRectangle(cornerRadius: 8)) }
     }
 }
 

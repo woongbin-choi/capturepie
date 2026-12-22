@@ -1,6 +1,26 @@
 import AppKit
 import Carbon.HIToolbox
 
+/// 도구별 설정을 비워 처음 값에서 시험하고, 끝나면 되돌린다.
+struct ToolStyleBackup {
+    private static let prefixes = ["linePattern", "lineWeight", "markSize", "fillStyle", "stampKind", "spotShape", "spotDim", "blurRadius", "shapeTool", "toolbarKnown",
+                                   "textFace", "textWeight", "textSize"]
+    private static var keys: [String] {
+        UserDefaults.standard.dictionaryRepresentation().keys.filter { k in prefixes.contains { k == $0 || k.hasPrefix($0 + ".") } }
+    }
+    private let saved: [String: Any]
+
+    init() {
+        saved = Dictionary(uniqueKeysWithValues: Self.keys.compactMap { k in UserDefaults.standard.object(forKey: k).map { (k, $0) } })
+        Self.keys.forEach(UserDefaults.standard.removeObject)
+    }
+
+    func restore() {
+        Self.keys.forEach(UserDefaults.standard.removeObject)
+        saved.forEach { UserDefaults.standard.set($1, forKey: $0) }
+    }
+}
+
 /// 설정 창 검증: 단축키 바꾸기 규칙, 스타일 값이 캡처에 쓰이는지, 실제 클릭, 탭별 그림.
 @MainActor
 enum SettingsSelfTest {
@@ -13,32 +33,31 @@ enum SettingsSelfTest {
         let s = Settings.shared
         let wheelBefore = (UserDefaults.standard.object(forKey: "wheelCount"), UserDefaults.standard.object(forKey: "wheelSlots"))
         let savedWheel = UserDefaults.standard.data(forKey: "wheelHotkey")
-        let saved = (s.hotkeys, s.hotkeysPaused, s.palette, s.strokeColorHex, s.fillWhite, s.arrowStyle, s.lineWeight, s.mosaicBlock)
+        let saved = (s.hotkeys, s.hotkeysPaused, s.palette, s.strokeColorHex, s.fillWhite, s.arrowStyle, s.mosaicBlock)
         defer {
             UserDefaults.standard.set(savedWheel, forKey: "wheelHotkey")
             UserDefaults.standard.set(wheelBefore.0, forKey: "wheelCount")
             UserDefaults.standard.set(wheelBefore.1, forKey: "wheelSlots")
             (s.hotkeys, s.hotkeysPaused, s.palette, s.strokeColorHex) = (saved.0, saved.1, saved.2, saved.3)
-            (s.fillWhite, s.arrowStyle, s.lineWeight, s.mosaicBlock) = (saved.4, saved.5, saved.6, saved.7)
+            (s.fillWhite, s.arrowStyle, s.mosaicBlock) = (saved.4, saved.5, saved.6)
         }
-        let savedPattern = s.linePattern
-        defer { s.linePattern = savedPattern }
+        let styleBefore = ToolStyleBackup()
+        defer { styleBefore.restore() }
         let ud = UserDefaults.standard, toolbarBefore = (ud.object(forKey: "toolbarTools"), ud.object(forKey: "toolbarPattern"), ud.object(forKey: "annotationTool"))
         defer {
             ud.set(toolbarBefore.0, forKey: "toolbarTools")
             ud.set(toolbarBefore.1, forKey: "toolbarPattern")
             ud.set(toolbarBefore.2, forKey: "annotationTool")
         }
-        s.toolbarTools = AnnotationTool.allCases
+        s.toolbarTools = AnnotationTool.slots
         s.toolbarPattern = true
-        s.linePattern = .solid
         s.resetHotkeys()
         UserDefaults.standard.removeObject(forKey: "wheelCount")
         UserDefaults.standard.removeObject(forKey: "wheelSlots")
         s.hotkeysPaused = false
         s.palette = Settings.defaultPalette
         s.strokeColorHex = "FF2626"
-        (s.fillWhite, s.arrowStyle, s.lineWeight, s.mosaicBlock) = (true, .filled, .normal, 10)
+        (s.fillWhite, s.arrowStyle, s.mosaicBlock) = (true, .filled, 10)
 
         var registered = 0, unregistered = 0
         var fail: [String] = []
@@ -150,7 +169,7 @@ enum SettingsSelfTest {
         s.annotationTool = .mosaic
         m.removeFromToolbar(.tool(.mosaic))
         m.removeFromToolbar(.pattern)
-        check("빼면 저장되고 뺀 목록에 나옴", !s.toolbarTools.contains(.mosaic) && s.toolbarTools.count == 10 && !s.toolbarPattern
+        check("빼면 저장되고 뺀 목록에 나옴", !s.toolbarTools.contains(.mosaic) && s.toolbarTools.count == 12 && !s.toolbarPattern
               && m.toolbarRemoved == [.tool(.mosaic), .pattern])
         check("마지막에 쓴 도구를 뺐으면 네모로 시작", s.annotationTool == .box)
         m.removeFromToolbar(.tool(.box))
@@ -162,19 +181,28 @@ enum SettingsSelfTest {
         m.putInToolbar(.tool(.mosaic), gap: 2)
         let stay = Array(s.toolbarTools.prefix(4)) == [.move, .erase, .mosaic, .pen]
         m.putInToolbar(.tool(.box))
-        check("넣을 자리를 고르고, 옮기고, 누르면 맨 뒤로", front && moved3 && stay && s.toolbarTools.last == .box && Set(s.toolbarTools).count == 11)
-        for t in AnnotationTool.allCases where t != .pen { m.removeFromToolbar(.tool(t)) }
+        check("넣을 자리를 고르고, 옮기고, 누르면 맨 뒤로", front && moved3 && stay && s.toolbarTools.last == .box && Set(s.toolbarTools).count == 13)
+        for t in AnnotationTool.slots where t != .pen { m.removeFromToolbar(.tool(t)) }
         m.removeFromToolbar(.tool(.pen))
         check("마지막 그리는 도구는 안 빠지고 이유를 알림", s.toolbarTools == [.pen] && m.toolbarRefused)
+        check("뺀 도구가 많아도 한 줄, 처음 구성 막대는 카드 안", ToolbarLayout(toolCount: AnnotationTool.slots.count, showsPattern: true, colorCount: 4).width <= 708)
+        ud.removeObject(forKey: "toolbarKnown")
+        ud.set(["ellipse", "arrow", "box", "move"], forKey: "toolbarTools")
+        check("도형을 묶기 전 구성: 네모·동그라미는 한 칸이 되고, 그 뒤에 생긴 도구는 맨 뒤에 붙음",
+              s.toolbarTools == [.box, .arrow, .move, .stamp, .blur, .spotlight])
+        s.toolbarTools = [.arrow, .box]
+        check("새 도구를 뺀 뒤에는 다시 붙지 않음", s.toolbarTools == [.arrow, .box])
+        s.annotationTool = .star
+        check("도형 칸이 있으면 별도 마지막 도구로 기억", s.annotationTool == .star)
         ud.set(["arrow", "arrow", "nope", "move"], forKey: "toolbarTools")
         let cleaned = s.toolbarTools == [.arrow, .move]
         ud.set(["move", "erase"], forKey: "toolbarTools")
-        check("잘못 저장된 구성: 겹치거나 모르는 것은 버리고, 그릴 게 없으면 처음 구성", cleaned && s.toolbarTools == AnnotationTool.allCases)
+        check("잘못 저장된 구성: 겹치거나 모르는 것은 버리고, 그릴 게 없으면 처음 구성", cleaned && s.toolbarTools == AnnotationTool.slots)
         m.resetToolbar()
         check("처음 구성으로 돌리면 저장값도 지움(새 도구가 바로 보이게)", m.isDefaultToolbar && !m.toolbarRefused && ud.object(forKey: "toolbarTools") == nil)
         let lay = m.toolbarLayout
         check("막대에서 놓은 자리 → 틈", lay.gap(at: -20) == 0 && lay.gap(at: lay.toolX(0) + 10) == 0 && lay.gap(at: lay.toolX(0) + 20) == 1
-              && lay.gap(at: lay.toolX(4) + 10) == 4 && lay.gap(at: 9999) == 11)
+              && lay.gap(at: lay.toolX(4) + 10) == 4 && lay.gap(at: 9999) == 13)
 
         // MARK: 스타일
         check("옛 색이 4칸에 없으면 1번 칸에 남김", Settings.initialPalette(current: "a855f7") == ["A855F7", "FFD600", "22C55E", "2F7BFF"]
@@ -191,9 +219,13 @@ enum SettingsSelfTest {
         check("화살표: 채움은 한쪽, 양쪽은 시작점에도 머리, 선은 채우지 않음",
               tri(.filled).head?.contains(CGPoint(x: 98, y: 53)) == true && tri(.filled).head?.contains(back) == false
               && tri(.double).head?.contains(back) == true && tri(.open).head == nil && tri(.open).hit(wing))
-        (m.arrowStyle, m.lineWeight, m.mosaicBlock, m.fillWhite) = (.double, .bold, 24, false)
-        m.linePattern = .dot
-        check("고른 값이 바로 저장됨", s.arrowStyle == .double && s.lineWeight == .bold && s.linePattern == .dot && s.mosaicBlock == 24 && !s.fillWhite)
+        (m.arrowStyle, m.mosaicBlock, m.fillWhite) = (.double, 24, false)
+        ud.set("thin", forKey: "lineWeight")   // 도구별로 나누기 전에 고른 값
+        m.bind(\.[weight: .star]).wrappedValue = .bold
+        m.bind(\.[pattern: .arrow]).wrappedValue = .dot
+        check("굵기와 선 종류는 도구마다 따로, 도형끼리는 함께, 안 고른 도구는 옛 값 그대로",
+              s[weight: .box] == .bold && s[weight: .ellipse] == .bold && s[weight: .pen] == .thin && s[pattern: .arrow] == .dot && s[pattern: .line] == .solid)
+        check("고른 값이 바로 저장됨", s.arrowStyle == .double && s.mosaicBlock == 24 && !s.fillWhite)
         check("모자이크가 셀수록 칸이 적음", {
             guard let img = StylePreview.mosaicImage(block: 10) else { return false }
             func cells(_ k: CGFloat) -> Int {
@@ -203,8 +235,8 @@ enum SettingsSelfTest {
         }())
 
         // MARK: 실제 창에서 클릭과 그림
-        m.linePattern = .solid
-        (m.arrowStyle, m.lineWeight, m.mosaicBlock, m.fillWhite) = (.filled, .normal, 10, true)
+        _ = ToolStyleBackup()   // 처음 값으로
+        (m.arrowStyle, m.mosaicBlock, m.fillWhite) = (.filled, 10, true)
         s.resetHotkeys()
         m.reload()
         w.setFrameOrigin(NSScreen.main?.visibleFrame.origin ?? .zero)
@@ -275,7 +307,7 @@ enum SettingsSelfTest {
         m.tab = .style; shot("settings-style.png")
         // 막대는 카드 안에서 가운데. 위에서부터 머리 64 + 여백 16 + 제목 줄 뒤에 온다.
         func at(_ i: Int) -> CGPoint { CGPoint(x: 390 - m.toolbarLayout.width / 2 + m.toolbarLayout.toolX(i) + 15, y: 130) }
-        let mosaicAt = AnnotationTool.allCases.firstIndex(of: .mosaic)!
+        let mosaicAt = AnnotationTool.slots.firstIndex(of: .mosaic)!
         dragMouse(at(mosaicAt), CGPoint(x: 390, y: 300), midShot: "settings-toolbar-drag.png")
         check("막대에서 모자이크를 밖으로 끌면 빠짐", !m.toolbarTools.contains(.mosaic) && m.toolbarRemoved == [.tool(.mosaic)])
         dragMouse(at(3), CGPoint(x: at(0).x - 8, y: at(0).y))
@@ -284,12 +316,23 @@ enum SettingsSelfTest {
         check("뺀 도구를 누르면 맨 뒤에 들어감", m.toolbarTools.last == .mosaic && m.toolbarRemoved.isEmpty)
         for t in [AnnotationTool.mosaic, .erase, .highlighter] { m.removeFromToolbar(.tool(t)) }
         shot("settings-toolbar.png")
-        for t in AnnotationTool.allCases { m.removeFromToolbar(.tool(t)) }
+        for t in AnnotationTool.slots { m.removeFromToolbar(.tool(t)) }
         m.removeFromToolbar(.pattern)
         shot("settings-toolbar-min.png")
         m.resetToolbar()
-        (m.linePattern, m.arrowStyle, m.lineWeight) = (.dash, .double, .bold); shot("settings-style-dash.png")
-        (m.linePattern, m.arrowStyle, m.lineWeight) = (.solid, .filled, .normal)
+        // 도구별 설정: 옆 목록과 막대의 도구를 눌러 바꾸고, 선택지를 누른다
+        let sideTop = 220.0 + 14 + 16
+        func sideY(_ t: AnnotationTool) -> CGFloat { sideTop + 30 * CGFloat(SettingsModel.styledTools.firstIndex(of: t)!) + 15 }
+        click(100, sideY(.stamp))
+        let bySide = m.styleTool == .stamp
+        click(at(4).x, 130)
+        check("옆 목록과 막대의 도구를 누르면 그 도구의 설정이 열림", bySide && m.styleTool == .arrow && m.toolbarTools == AnnotationTool.slots)
+        click(690, 445)
+        check("화살표에서 굵게를 누르면 화살표만 굵어짐", s[weight: .arrow] == .bold && s[weight: .box] == .normal)
+        for t in SettingsModel.styledTools { m.styleTool = t; shot("settings-tool-\(t.rawValue).png") }
+        m.styleTool = nil; shot("settings-tool-result.png")
+        (s[pattern: .box], s[weight: .box], s.fillStyle) = (.dash, .bold, .half)
+        m.styleTool = .box; shot("settings-tool-box-dash.png")
         m.tab = .permission; shot("settings-permission.png")
         m.tab = .about; shot("settings-about.png")
         // MARK: 색 고르는 창 자리

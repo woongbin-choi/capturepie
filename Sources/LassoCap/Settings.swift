@@ -313,24 +313,72 @@ final class Settings {
         set { d.set(newValue.rawValue, forKey: "arrowStyle") }
     }
 
-    /// 선·네모·동그라미·화살표의 선 종류. 캡처 중 F 로 바꾼 값도 여기에 남는다.
-    var linePattern: LinePattern {
-        get { d.string(forKey: "linePattern").flatMap(LinePattern.init(rawValue:)) ?? .solid }
-        set { d.set(newValue.rawValue, forKey: "linePattern") }
+    /// 저장된 이름을 값으로. 없거나 모르는 이름이면 nil.
+    private func choice<T: RawRepresentable>(_ key: String) -> T? where T.RawValue == String { d.string(forKey: key).flatMap(T.init(rawValue:)) }
+
+    /// 도구마다 따로 두는 선 종류(도형끼리는 함께). 캡처 중 F 로 바꾼 값도 여기에 남는다.
+    /// 도구별로 나누기 전에 고른 값이 있으면 그것부터 시작한다.
+    subscript(pattern tool: AnnotationTool) -> LinePattern {
+        get { choice("linePattern.\(tool.slot.rawValue)") ?? choice("linePattern") ?? .solid }
+        set { d.set(newValue.rawValue, forKey: "linePattern.\(tool.slot.rawValue)") }
     }
 
-    /// 펜·도형·화살표·형광펜 선 굵기
-    var lineWeight: LineWeight {
-        get { d.string(forKey: "lineWeight").flatMap(LineWeight.init(rawValue:)) ?? .normal }
-        set { d.set(newValue.rawValue, forKey: "lineWeight") }
+    /// 도구마다 따로 두는 선 굵기
+    subscript(weight tool: AnnotationTool) -> LineWeight {
+        get { choice("lineWeight.\(tool.slot.rawValue)") ?? choice("lineWeight") ?? .normal }
+        set { d.set(newValue.rawValue, forKey: "lineWeight.\(tool.slot.rawValue)") }
+    }
+
+    /// 번호·스탬프 크기
+    subscript(markSize tool: AnnotationTool) -> MarkSize {
+        get { choice("markSize.\(tool.rawValue)") ?? .normal }
+        set { d.set(newValue.rawValue, forKey: "markSize.\(tool.rawValue)") }
+    }
+
+    var fillStyle: FillStyle {
+        get { choice("fillStyle") ?? .none }
+        set { d.set(newValue.rawValue, forKey: "fillStyle") }
+    }
+
+    var stampKind: StampKind {
+        get { choice("stampKind") ?? .check }
+        set { d.set(newValue.rawValue, forKey: "stampKind") }
+    }
+
+    var spotShape: SpotShape {
+        get { choice("spotShape") ?? .box }
+        set { d.set(newValue.rawValue, forKey: "spotShape") }
+    }
+
+    /// 집중 조명 바깥을 어둡게 하는 정도
+    static let spotDimRange: ClosedRange<Double> = 0.3...0.85
+    var spotDim: Double {
+        get { clamped("spotDim", Settings.spotDimRange, or: 0.55) }
+        set { d.set(newValue, forKey: "spotDim") }
+    }
+
+    /// 흐림 정도(point). 더 약하면 가린 글자가 읽힐 수 있어 막는다.
+    static let blurRange: ClosedRange<Double> = 8...24
+    var blurRadius: Double {
+        get { clamped("blurRadius", Settings.blurRange, or: 12) }
+        set { d.set(newValue, forKey: "blurRadius") }
+    }
+
+    private func clamped(_ key: String, _ range: ClosedRange<Double>, or initial: Double) -> Double {
+        min(max(d.object(forKey: key) as? Double ?? initial, range.lowerBound), range.upperBound)
+    }
+
+    /// 도형 칸에서 마지막에 쓴 도형
+    var shapeTool: AnnotationTool {
+        get { choice("shapeTool").flatMap { $0.isShape ? $0 : nil } ?? .box }
+        set { d.set(newValue.rawValue, forKey: "shapeTool") }
     }
 
     /// 모자이크 한 칸 크기(point). 10 보다 작으면 가린 글자가 읽힐 수 있어 막는다.
     static let mosaicRange: ClosedRange<Double> = 10...30
     var mosaicBlock: Double {
         get {
-            let v = d.object(forKey: "mosaicBlock") as? Double ?? Settings.mosaicRange.lowerBound
-            return min(max(v, Settings.mosaicRange.lowerBound), Settings.mosaicRange.upperBound)
+            clamped("mosaicBlock", Settings.mosaicRange, or: Settings.mosaicRange.lowerBound)
         }
         set { d.set(newValue, forKey: "mosaicBlock") }
     }
@@ -360,17 +408,23 @@ final class Settings {
         }
     }
 
-    /// 캡처 툴바에 보일 도구와 순서. 겹치거나 모르는 이름은 버리고, 그리는 도구가 하나도 없으면 처음 구성으로 본다.
-    /// 처음 구성은 저장하지 않는다. 그래야 툴바를 안 바꾼 사람에게는 새 도구가 바로 보인다.
+    /// 스탬프·흐림·집중 조명이 생기기 전부터 있던 칸
+    private static let firstSlots: [AnnotationTool] = [.move, .erase, .pen, .box, .arrow, .text, .mosaic, .number, .line, .highlighter]
+
+    /// 캡처 툴바에 보일 칸과 순서. 겹치거나 모르는 이름은 버리고, 그리는 도구가 하나도 없으면 처음 구성으로 본다.
+    /// 처음 구성은 저장하지 않는다. 툴바를 바꾼 사람에게도 저장한 뒤에 생긴 도구는 맨 뒤에 붙여 보여 준다.
     var toolbarTools: [AnnotationTool] {
         get {
             var seen = Set<AnnotationTool>()
-            let tools = (d.stringArray(forKey: "toolbarTools") ?? []).compactMap(AnnotationTool.init(rawValue:)).filter { seen.insert($0).inserted }
-            return tools.contains(where: \.draws) ? tools : AnnotationTool.allCases
+            let tools = (d.stringArray(forKey: "toolbarTools") ?? []).compactMap(AnnotationTool.init(rawValue:)).map(\.slot).filter { seen.insert($0).inserted }
+            guard tools.contains(where: \.draws) else { return AnnotationTool.slots }
+            let known = d.stringArray(forKey: "toolbarKnown")?.compactMap(AnnotationTool.init(rawValue:)) ?? Settings.firstSlots
+            return tools + AnnotationTool.slots.filter { !known.contains($0) && !seen.contains($0) }
         }
         set {
-            if newValue == AnnotationTool.allCases { d.removeObject(forKey: "toolbarTools") }
+            if newValue == AnnotationTool.slots { d.removeObject(forKey: "toolbarTools") }
             else { d.set(newValue.map(\.rawValue), forKey: "toolbarTools") }
+            d.set(AnnotationTool.slots.map(\.rawValue), forKey: "toolbarKnown")
         }
     }
 
@@ -386,7 +440,7 @@ final class Settings {
             // 이동·지우개는 그려 둔 게 없을 때 시작하면 헷갈리므로 기억하지 않는다
             let t = d.string(forKey: "annotationTool").flatMap(AnnotationTool.init(rawValue:)) ?? .box
             let tools = toolbarTools
-            if t.draws, tools.contains(t) { return t }
+            if t.draws, tools.contains(t.slot) { return t }
             return tools.contains(.box) ? .box : tools.first(where: \.draws) ?? .box
         }
         set { d.set(newValue.rawValue, forKey: "annotationTool") }

@@ -7,12 +7,8 @@ enum AnnotationSelfTest {
         var failures = 0
         var t: TimeInterval = 9000
         let savedTool = Settings.shared.annotationTool, savedColor = Settings.shared.strokeColorHex
-        let savedText = Settings.shared.textStyle
-        defer { Settings.shared.textStyle = savedText }
-        Settings.shared.textStyle = TextStyle()
-        let savedPattern = Settings.shared.linePattern, savedWeight = Settings.shared.lineWeight
-        defer { Settings.shared.linePattern = savedPattern; Settings.shared.lineWeight = savedWeight }
-        (Settings.shared.linePattern, Settings.shared.lineWeight) = (.solid, .normal)
+        let styleBefore = ToolStyleBackup()
+        defer { styleBefore.restore() }
         defer { Settings.shared.annotationTool = savedTool; Settings.shared.strokeColorHex = savedColor }
         Settings.shared.strokeColorHex = "FF2626"
         let savedTools = UserDefaults.standard.object(forKey: "toolbarTools"), savedShowsPattern = UserDefaults.standard.object(forKey: "toolbarPattern")
@@ -20,7 +16,7 @@ enum AnnotationSelfTest {
             UserDefaults.standard.set(savedTools, forKey: "toolbarTools")
             UserDefaults.standard.set(savedShowsPattern, forKey: "toolbarPattern")
         }
-        func resetToolbar() { (Settings.shared.toolbarTools, Settings.shared.toolbarPattern) = (AnnotationTool.allCases, true) }
+        func resetToolbar() { (Settings.shared.toolbarTools, Settings.shared.toolbarPattern) = (AnnotationTool.slots, true) }
         resetToolbar()
 
         func mouse(_ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1, flags: NSEvent.ModifierFlags = [],
@@ -435,20 +431,20 @@ enum AnnotationSelfTest {
             return isRed(pixel(rep, CGPoint(x: 200, y: 150))) && abs(c.0 - want) < 12
         }
         check("F(한글 ㄹ)로 선 종류를 돌려 쓰고 다음 캡처에 이어짐, 막대를 눌러도 바뀜") { v, w, _, _ in
-            select(v, w)
+            select(v, w); v.setTool(.line)
             var seen = [v.linePattern]
             for _ in 0..<3 { press(v, w, kVK_ANSI_F, "ㄹ"); seen.append(v.linePattern) }
             v.cacheDisplay(in: v.bounds, to: v.bitmapImageRepForCachingDisplay(in: v.bounds)!)
             guard let r = v.patternRect else { return false }
             click(v, w, CGPoint(x: r.midX, y: r.midY))
-            let ok = seen == [.solid, .dash, .dot, .solid] && v.linePattern == .dash && Settings.shared.linePattern == .dash && v.strokes.isEmpty
-            Settings.shared.linePattern = .solid
+            let ok = seen == [.solid, .dash, .dot, .solid] && v.linePattern == .dash && Settings.shared[pattern: .line] == .dash && Settings.shared[pattern: .box] == .solid && v.strokes.isEmpty
+            Settings.shared[pattern: .line] = .solid
             return ok
         }
         check("점선: 사이가 비고, 틈을 눌러도 잡히고, 화살표 머리는 실선") { v, w, _, pb in
             select(v, w); v.setTool(.line)
             press(v, w, kVK_ANSI_F, "ㄹ")
-            defer { Settings.shared.linePattern = .solid }
+            defer { Settings.shared[pattern: .line] = .solid }
             drag(v, w, CGPoint(x: 120, y: 130), CGPoint(x: 280, y: 130))
             v.setTool(.arrow)
             drag(v, w, CGPoint(x: 120, y: 170), CGPoint(x: 280, y: 170))
@@ -690,6 +686,148 @@ enum AnnotationSelfTest {
             guard v.strokes.first?.origin == CGPoint(x: 230, y: 150), let rep = copied(v, w, pb) else { return false }
             // 숫자 글자를 피해 동그라미 안 왼쪽을 본다
             return isRed(pixel(rep, CGPoint(x: 221, y: 150))) && !isRed(pixel(rep, CGPoint(x: 141, y: 150)))
+        }
+
+        // MARK: 도형 · 스탬프 · 흐림 · 집중 조명
+        func redraw(_ v: OverlayView) { v.cacheDisplay(in: v.bounds, to: v.bitmapImageRepForCachingDisplay(in: v.bounds)!) }
+        func pick(_ v: OverlayView, _ w: NSWindow, _ p: OverlayView.Pick) -> Bool {
+            redraw(v)
+            guard let r = v.pickRects.first(where: { $0.pick == p })?.rect else { return false }
+            click(v, w, CGPoint(x: r.midX, y: r.midY))
+            return v.strokes.isEmpty
+        }
+        check("도형 칸을 누르면 목록이 나오고, 고른 도형이 그려지고, 다음에 그 도형으로 돌아옴") { v, w, _, _ in
+            select(v, w); v.setTool(.pen); redraw(v)
+            guard v.pickRects.isEmpty, let slot = v.toolRect(.box), v.toolRect(.ellipse) == nil else { return false }
+            click(v, w, CGPoint(x: slot.midX, y: slot.midY))
+            guard v.tool == .box, pick(v, w, .shape(.star)), v.tool == .star else { return false }
+            drag(v, w, CGPoint(x: 150, y: 120), CGPoint(x: 230, y: 180))
+            let r = v.strokes.first?.path.boundingBoxOfPath ?? .zero
+            v.setTool(.pen)
+            click(v, w, CGPoint(x: slot.midX, y: slot.midY))
+            let back = v.tool == .star
+            press(v, w, kVK_ANSI_W, "ㅈ")
+            return back && v.tool == .box && v.strokes.first?.tool == .star && abs(r.width - 80) < 0.1 && abs(r.height - 60) < 0.1
+        }
+        check("채우기: 꽉 차게는 안쪽도 빨강이고 안쪽을 잡아 옮겨짐, 없음은 테두리만") { v, w, _, pb in
+            select(v, w); v.setTool(.diamond)
+            guard pick(v, w, .fill(.solid)) else { return false }
+            defer { Settings.shared.fillStyle = .none }
+            drag(v, w, CGPoint(x: 120, y: 120), CGPoint(x: 180, y: 180))
+            Settings.shared.fillStyle = .none
+            v.setTool(.triangle)
+            drag(v, w, CGPoint(x: 220, y: 120), CGPoint(x: 280, y: 180))
+            v.setTool(.move)
+            drag(v, w, CGPoint(x: 150, y: 150), CGPoint(x: 160, y: 150))
+            guard v.hitIndex(CGPoint(x: 250, y: 140)) == nil, let rep = copied(v, w, pb) else { return false }
+            return isRed(pixel(rep, CGPoint(x: 160, y: 150))) && isRed(pixel(rep, CGPoint(x: 187, y: 150))) && !isRed(pixel(rep, CGPoint(x: 125, y: 150)))
+                && !isRed(pixel(rep, CGPoint(x: 250, y: 140))) && isRed(pixel(rep, CGPoint(x: 250, y: 120)))
+        }
+        check("말풍선 꼬리는 왼쪽, 왼쪽으로 끌면 오른쪽") { v, w, _, _ in
+            select(v, w); v.setTool(.bubble)
+            Settings.shared.fillStyle = .solid
+            defer { Settings.shared.fillStyle = .none }
+            drag(v, w, CGPoint(x: 120, y: 180), CGPoint(x: 220, y: 120))
+            drag(v, w, CGPoint(x: 220, y: 180), CGPoint(x: 120, y: 120))
+            guard v.strokes.count == 2, let l = v.strokes[0].area, let r = v.strokes[1].area else { return false }
+            let left = CGPoint(x: 144, y: 126), right = CGPoint(x: 196, y: 126)
+            return l.contains(left) && !l.contains(right) && r.contains(right) && !r.contains(left)
+        }
+        check("선이 마름모에는 붙고 별에는 안 붙음") { v, w, _, _ in
+            select(v, w)
+            v.setTool(.diamond); drag(v, w, CGPoint(x: 120, y: 130), CGPoint(x: 160, y: 170))
+            v.setTool(.star); drag(v, w, CGPoint(x: 240, y: 130), CGPoint(x: 280, y: 170))
+            v.setTool(.line); drag(v, w, CGPoint(x: 162, y: 150), CGPoint(x: 238, y: 150))
+            let link = v.strokes.last?.link
+            return link?.from == v.strokes[0].id && link?.to == nil
+        }
+        check("G(한글 ㅎ) 스탬프: 고른 그림을 찍고, 더블클릭은 찍힌 것을 빼고 복사") { v, w, _, pb in
+            select(v, w); press(v, w, kVK_ANSI_G, "ㅎ")
+            defer { Settings.shared.stampKind = .check }
+            guard v.tool == .stamp, pick(v, w, .stamp(.heart)) else { return false }
+            click(v, w, CGPoint(x: 150, y: 150)); click(v, w, CGPoint(x: 230, y: 150))
+            guard v.strokes.map(\.stamp) == [.heart, .heart] else { return false }
+            click(v, w, CGPoint(x: 230, y: 150), clicks: 2)
+            guard v.strokes.count == 1, let rep = pb.data(forType: .png).flatMap({ NSBitmapImageRep(data: $0) }) else { return false }
+            let mid = pixel(rep, CGPoint(x: 150, y: 150))   // 하트는 흰색
+            return mid.0 > 230 && mid.1 > 230 && isRed(pixel(rep, CGPoint(x: 150, y: 137))) && !isRed(pixel(rep, CGPoint(x: 230, y: 137)))
+        }
+        check("B(한글 ㅠ) 흐림: 격자선이 사라지고, 가장자리까지 덮고, 밖은 그대로, 옮기면 새 자리를 흐림") { v, w, _, pb in
+            select(v, w); press(v, w, kVK_ANSI_B, "ㅠ")
+            guard v.tool == .blur else { return false }
+            drag(v, w, CGPoint(x: 160, y: 120), CGPoint(x: 240, y: 180))
+            let id = v.strokes.first?.id
+            v.setTool(.move)
+            drag(v, w, CGPoint(x: 200, y: 150), CGPoint(x: 180, y: 150))   // 140~220 으로
+            guard v.strokes.first?.id == id, v.strokes.first?.rect.minX == 140, let rep = copied(v, w, pb) else { return false }
+            func gap(_ x: Double) -> Int { abs(pixel(rep, CGPoint(x: x + 0.3, y: 125)).0 - pixel(rep, CGPoint(x: x + 7, y: 125)).0) }
+            let alpha = rep.colorAt(x: Int(40.5 * scale), y: Int(50 * scale))?.alphaComponent ?? 0
+            return gap(150) < 40 && gap(200) < 40 && gap(250) > 40 && alpha > 0.99
+        }
+        check("C(한글 ㅊ) 집중 조명: 두 곳은 그대로 밝고 바깥은 한 번만 어두워짐, 그 위 네모는 어두워지지 않음") { v, w, _, pb in
+            select(v, w); press(v, w, kVK_ANSI_C, "ㅊ")
+            guard v.tool == .spotlight else { return false }
+            drag(v, w, CGPoint(x: 120, y: 110), CGPoint(x: 180, y: 190)); drag(v, w, CGPoint(x: 160, y: 110), CGPoint(x: 220, y: 190))
+            v.setTool(.box); drag(v, w, CGPoint(x: 240, y: 120), CGPoint(x: 290, y: 180))
+            guard let rep = copied(v, w, pb) else { return false }
+            func was(_ p: CGPoint) -> Int {
+                let one = screen.cropping(to: CGRect(x: Int(p.x * scale), y: Int((size.height - p.y) * scale), width: 1, height: 1))
+                return Int((one.map { NSBitmapImageRep(cgImage: $0) }?.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB)?.blueComponent ?? 0) * 255)
+            }
+            // PNG 를 읽을 때 색 공간 차이로 조금 밝게 나온다. 두 번 어두워졌으면 0.2 근처다.
+            func ratio(_ p: CGPoint) -> Double { Double(pixel(rep, p).2) / Double(max(was(p), 1)) }
+            let inside = CGPoint(x: 137, y: 145), both = CGPoint(x: 167, y: 145), out = CGPoint(x: 267, y: 145)
+            return abs(pixel(rep, inside).2 - was(inside)) < 6 && abs(pixel(rep, both).2 - was(both)) < 6
+                && (0.4...0.58).contains(ratio(out)) && isRed(pixel(rep, CGPoint(x: 240, y: 150)))
+        }
+        check("막대 아이콘에 마우스를 올리면 이름이 뜨고, 벗어나거나 도구를 바꾸거나 그리면 사라짐") { v, w, _, _ in
+            select(v, w); v.setTool(.star); redraw(v)
+            func hover(_ p: CGPoint) -> String? { v.mouseMoved(with: mouse(.mouseMoved, p, w)); redraw(v); return v.tipText }
+            func mid(_ r: CGRect?) -> CGPoint { CGPoint(x: r?.midX ?? 0, y: r?.midY ?? 0) }
+            let star = v.pickRects.first { $0.pick == .shape(.star) }?.rect, half = v.pickRects.first { $0.pick == .fill(.half) }?.rect
+            let ok = hover(mid(v.toolRect(.box))) == "도형 (W)" && hover(mid(v.toolRect(.spotlight))) == "집중 조명 (C)" && hover(mid(v.patternRect)) == "선 종류 (F)"
+                && hover(mid(half)) == "채우기 반투명" && hover(mid(star)) == "별" && hover(CGPoint(x: 200, y: 150)) == nil
+            guard ok, hover(mid(star)) == "별" else { return false }
+            v.setTool(.pen); redraw(v)
+            let gone = v.tipText == nil
+            guard hover(mid(v.toolRect(.blur))) == "흐림 (B)", let bmp = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return false }
+            v.cacheDisplay(in: v.bounds, to: bmp)
+            try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(outDir)/toolbar-tip.png"))
+            drag(v, w, CGPoint(x: 150, y: 120), CGPoint(x: 200, y: 160)); redraw(v)
+            return gone && v.tipText == nil
+        }
+        check("번호 크기 설정") { v, w, _, _ in
+            Settings.shared[markSize: .number] = .large
+            defer { Settings.shared[markSize: .number] = .normal }
+            select(v, w); v.setTool(.number)
+            click(v, w, CGPoint(x: 150, y: 150))
+            return v.strokes.first?.rect.height == Annotations.numberDiameter * 1.5
+        }
+        check("새 도구 그림 저장(눈으로 확인용)") { v, w, _, pb in
+            select(v, w)
+            v.setTool(.blur); drag(v, w, CGPoint(x: 105, y: 105), CGPoint(x: 150, y: 135))
+            v.setTool(.spotlight); drag(v, w, CGPoint(x: 100, y: 100), CGPoint(x: 235, y: 200))
+            Settings.shared.fillStyle = .half
+            defer { Settings.shared.fillStyle = .none }
+            v.setTool(.star); drag(v, w, CGPoint(x: 110, y: 145), CGPoint(x: 160, y: 192))
+            v.setTool(.triangle); drag(v, w, CGPoint(x: 165, y: 145), CGPoint(x: 210, y: 192))
+            press(v, w, kVK_ANSI_4, "4")
+            v.setTool(.diamond); drag(v, w, CGPoint(x: 245, y: 145), CGPoint(x: 290, y: 192))
+            for (i, k) in StampKind.allCases.enumerated() {
+                Settings.shared.stampKind = k
+                v.setTool(.stamp); click(v, w, CGPoint(x: 170 + CGFloat(i % 4) * 36, y: i < 4 ? 125 : 108))
+            }
+            Settings.shared.stampKind = .check
+            func save(_ name: String) {
+                guard let bmp = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+                v.cacheDisplay(in: v.bounds, to: bmp)
+                try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(outDir)/\(name)"))
+            }
+            save("tools-stamp-ui.png")
+            v.setTool(.bubble); save("tools-shape-ui.png")
+            press(v, w, kVK_Return, "\r")
+            try? pb.data(forType: .png)?.write(to: URL(fileURLWithPath: "\(outDir)/tools-result.png"))
+            return true
         }
 
         // MARK: 창 캡처 (앞 창이 뒤 창 위에 겹쳐 있음)

@@ -246,14 +246,16 @@ final class OverlayView: NSView {
     /// 선·화살표 도구의 마우스 아래에 있어 붙을 수 있는 도형
     private(set) var linkHover: CGRect?
     /// 설정 창의 스타일 탭에서 고른 값. 캡처를 시작할 때 읽는다.
-    private let strokeWidth = Settings.shared.lineWeight.points
     private let arrowStyle = Settings.shared.arrowStyle
     private let mosaicBlock = CGFloat(Settings.shared.mosaicBlock)
+    private let blurRadius = CGFloat(Settings.shared.blurRadius)
+    /// 굵기와 선 종류는 도구마다 따로 정한 값
+    private var strokeWidth: CGFloat { Settings.shared[weight: tool].points }
+    var linePattern: LinePattern { Settings.shared[pattern: tool] }
     private let palette = Settings.shared.palette
     /// 설정 창에서 고른 툴바 구성. 뺀 도구는 단축키도 듣지 않는다.
     private let tools = Settings.shared.toolbarTools
     private let showsPattern = Settings.shared.toolbarPattern
-    private(set) var linePattern = Settings.shared.linePattern
     private var strokeColor: CGColor = Settings.shared.strokeColor
     private(set) var tool: AnnotationTool = Settings.shared.annotationTool
     private var paletteRects: [(rect: CGRect, hex: String)] = []
@@ -267,7 +269,14 @@ final class OverlayView: NSView {
     private var editedText: (index: Int, stroke: Stroke)?
     private(set) var textStyle = Settings.shared.textStyle
     private(set) var textStyleRects: [(rect: CGRect, style: TextStyle)] = []
-    private var textBarRect: CGRect?
+    /// 도구 막대 아래에 딸린 막대(글자 모양, 도형 목록, 스탬프 목록)
+    private var subBarRect: CGRect?
+    enum Pick: Equatable { case shape(AnnotationTool), fill(FillStyle), stamp(StampKind) }
+    private(set) var pickRects: [(rect: CGRect, pick: Pick)] = []
+    /// 막대 아이콘의 이름표를 띄울 마우스 자리. 그리는 중에는 nil.
+    private var tipPoint: CGPoint?
+    /// 지금 떠 있는 이름표
+    private(set) var tipText: String?
     /// 되돌리기용 강조 목록 스냅샷 (추가·이동·삭제 직전 상태)
     private var undoStack: [[Stroke]] = []
     /// 손 도구로 고른 강조
@@ -321,6 +330,8 @@ final class OverlayView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         updateHover(at: p)
         updateErase(at: p)
+        tipPoint = p
+        if tip(at: p)?.text != tipText { needsDisplay = true }
         if linkStart != nil {
             current = p
             dragSquare = event.modifierFlags.contains(.shift)
@@ -391,6 +402,7 @@ final class OverlayView: NSView {
         linkStart = nil
         linkHover = nil
         if t.draws { Settings.shared.annotationTool = t }
+        if t.isShape { Settings.shared.shapeTool = t }
         if t != .move { selectedIndex = nil }
         updateErase()
         window?.invalidateCursorRects(for: self)
@@ -402,10 +414,10 @@ final class OverlayView: NSView {
         needsDisplay = true
     }
 
-    /// 실선 → 긴 점선 → 둥근 점선. 다음 캡처에도 이어진다.
+    /// 지금 도구의 선 종류를 실선 → 긴 점선 → 둥근 점선으로. 다음 캡처에도 이어진다.
     private func cyclePattern() {
-        linePattern = linePattern.next
-        Settings.shared.linePattern = linePattern
+        guard tool.usesPattern else { return }
+        Settings.shared[pattern: tool] = linePattern.next
         needsDisplay = true
     }
 
@@ -427,14 +439,11 @@ final class OverlayView: NSView {
         case .pen:
             guard strokePoints.count > 1 else { return nil }
             return Stroke(tool: .pen, path: smoothPath(strokePoints, closed: false), width: strokeWidth, color: strokeColor)
-        case .box:
+        case .box, .ellipse, .triangle, .diamond, .star, .bubble:
             let r = dragRect(dragStart, current, square: dragSquare)
             guard r.width >= 3 || r.height >= 3 else { return nil }
-            return Annotations.box(dragStart, current, square: dragSquare, width: strokeWidth, color: strokeColor, pattern: linePattern)
-        case .ellipse:
-            let r = dragRect(dragStart, current, square: dragSquare)
-            guard r.width >= 3 || r.height >= 3 else { return nil }
-            return Annotations.ellipse(dragStart, current, square: dragSquare, width: strokeWidth, color: strokeColor, pattern: linePattern)
+            return Annotations.shape(tool, dragStart, current, square: dragSquare, width: strokeWidth, color: strokeColor,
+                                     pattern: linePattern, fill: Settings.shared.fillStyle)
         case .arrow, .line:
             guard hypot(current.x - dragStart.x, current.y - dragStart.y) >= 8 else { return nil }
             var link = Link(a: dragStart, b: current, pattern: linePattern, arrowStyle: arrowStyle)
@@ -449,14 +458,24 @@ final class OverlayView: NSView {
             guard strokePoints.count > 1 else { return nil }
             return Annotations.highlighter(dragSquare ? Annotations.segment(dragStart, Annotations.snapped(dragStart, current))
                                                       : smoothPath(strokePoints, closed: false), width: strokeWidth, color: strokeColor)
-        case .mosaic:
+        case .mosaic, .blur:
             let r = dragRect(dragStart, current, square: false)
             guard r.width >= 4, r.height >= 4 else { return nil }
-            guard let image else { return nil }
-            return Annotations.mosaic(dragStart, current, screenImage: image, screenSize: bounds.size, block: mosaicBlock)
-        case .text, .move, .erase, .number:
+            return cover(tool, dragStart, current)
+        case .spotlight:
+            let r = dragRect(dragStart, current, square: dragSquare)
+            guard r.width >= 4, r.height >= 4 else { return nil }
+            return Annotations.spotlight(dragStart, current, square: dragSquare, shape: Settings.shared.spotShape, dim: CGFloat(Settings.shared.spotDim))
+        case .text, .move, .erase, .number, .stamp:
             return nil
         }
+    }
+
+    /// 화면에서 그 자리를 읽어 뭉개거나 흐린 것
+    private func cover(_ tool: AnnotationTool, _ a: CGPoint, _ b: CGPoint) -> Stroke? {
+        guard let image else { return nil }
+        return tool == .blur ? Annotations.blur(a, b, screenImage: image, screenSize: bounds.size, radius: blurRadius)
+            : Annotations.mosaic(a, b, screenImage: image, screenSize: bounds.size, block: mosaicBlock)
     }
 
     /// 손 도구로 잡힌 강조. 눈에 보이는 순서대로 맨 위 것을 고른다.
@@ -470,16 +489,16 @@ final class OverlayView: NSView {
         if undoStack.count > 200 { undoStack.removeFirst() }
     }
 
-    /// base 를 d 만큼 옮긴 것. 모자이크는 화면을 벗어나지 않게 막고, 새 자리의 화면으로 다시 뭉갠다.
+    /// base 를 d 만큼 옮긴 것. 모자이크와 흐림은 화면을 벗어나지 않게 막고, 새 자리의 화면으로 다시 만든다.
     private func move(_ base: Stroke, by d: CGVector) -> Stroke {
-        guard base.tool == .mosaic else { return base.moved(by: d) }
+        guard base.tool.covers else { return base.moved(by: d) }
         var dx = d.dx, dy = d.dy
         dx = min(max(dx, -base.rect.minX), bounds.width - base.rect.maxX)
         dy = min(max(dy, -base.rect.minY), bounds.height - base.rect.maxY)
         let r = base.rect.offsetBy(dx: dx, dy: dy)
-        guard let image else { return base.moved(by: CGVector(dx: dx, dy: dy)) }
-        return Annotations.mosaic(r.origin, CGPoint(x: r.maxX, y: r.maxY), screenImage: image, screenSize: bounds.size, block: mosaicBlock)
-            ?? base.moved(by: CGVector(dx: dx, dy: dy))
+        guard var made = cover(base.tool, r.origin, CGPoint(x: r.maxX, y: r.maxY)) else { return base.moved(by: CGVector(dx: dx, dy: dy)) }
+        made.id = base.id
+        return made
     }
 
     // MARK: 그리기
@@ -605,9 +624,7 @@ final class OverlayView: NSView {
     private var moveHint: String? { tools.contains(.move) ? "V 이동" : nil }
     private var eraseHint: String { tools.contains(.erase) ? "X/우클릭 지우기" : "우클릭 지우기" }
     private var toolsHint: String? {
-        let drawing = tools.filter(\.draws).count
-        if drawing == AnnotationTool.allCases.filter(\.draws).count { return "Q~Y A~D 도구" }
-        return drawing > 1 ? "글자 키로 도구 바꾸기" : nil
+        tools.filter(\.draws).count > 1 ? "글자 키로 도구 바꾸기" : nil
     }
 
     private func drawHint() {
@@ -653,11 +670,13 @@ final class OverlayView: NSView {
         toolRects = []
         patternRect = nil
         textStyleRects = []
-        textBarRect = nil
+        subBarRect = nil
+        pickRects = []
         if phase == .annotating || phase == .stroking { drawPalette(below: box) }
+        drawTip()
     }
 
-    /// 힌트 아래 막대: 왼쪽은 도구(키 V X, Q~Y, A~D), 가운데는 선 종류(키 F), 오른쪽은 색 동그라미(키 1~4).
+    /// 힌트 아래 막대: 왼쪽은 도구, 가운데는 선 종류(키 F), 오른쪽은 색 동그라미(키 1~4).
     private func drawPalette(below box: NSRect) {
         let presets = palette
         let d = ToolbarLayout.color
@@ -669,12 +688,12 @@ final class OverlayView: NSView {
 
         for (i, t) in tools.enumerated() {
             let r = NSRect(x: bg.minX + layout.toolX(i), y: bg.minY + 5, width: ToolbarLayout.tool.width, height: ToolbarLayout.tool.height)
-            if t == tool {
+            if t == tool.slot {
                 NSColor(white: 1, alpha: 0.28).setFill()
                 NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
             }
             let cfg = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-            if let img = NSImage(systemSymbolName: t.symbol, accessibilityDescription: t.title)?
+            if let img = NSImage(systemSymbolName: t.slotSymbol, accessibilityDescription: t.slotTitle)?
                 .withSymbolConfiguration(cfg) {
                 let tinted = NSImage(size: img.size, flipped: false) { rect in
                     img.draw(in: rect)
@@ -702,7 +721,7 @@ final class OverlayView: NSView {
             patternRect = pr
         }
 
-        if let style = activeTextStyle { drawTextBar(below: bg, style: style) }
+        if let style = activeTextStyle { drawTextBar(below: bg, style: style) } else { drawPicks(below: bg) }
 
         let current = Settings.hex(from: NSColor(cgColor: strokeColor) ?? .red)
         for (i, hex) in presets.enumerated() {
@@ -851,7 +870,7 @@ final class OverlayView: NSView {
         let bg = NSRect(x: (bounds.width - total) / 2 - 12, y: bar.minY - h - 18, width: total + 24, height: h + 10)
         NSColor(white: 0, alpha: 0.7).setFill()
         NSBezierPath(roundedRect: bg, xRadius: bg.height / 2, yRadius: bg.height / 2).fill()
-        textBarRect = bg
+        subBarRect = bg
         var x = bg.minX + 12
         for (g, cells) in groups.enumerated() {
             if g > 0 {
@@ -875,6 +894,84 @@ final class OverlayView: NSView {
         }
     }
 
+    /// 도형 도구면 도형과 채우기, 스탬프 도구면 그림 종류를 도구 막대 아래에 늘어놓는다.
+    private func drawPicks(below bar: NSRect) {
+        let groups: [[(pick: Pick, on: Bool)]]
+        if tool.isShape {
+            groups = [AnnotationTool.shapes.map { (.shape($0), $0 == tool) }, FillStyle.allCases.map { (.fill($0), $0 == Settings.shared.fillStyle) }]
+        } else if tool == .stamp {
+            groups = [StampKind.allCases.map { (.stamp($0), $0 == Settings.shared.stampKind) }]
+        } else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let cell = ToolbarLayout.tool, gap = ToolbarLayout.toolGap, sep = ToolbarLayout.sep
+        let total = groups.map { CGFloat($0.count) * (cell.width + gap) - gap }.reduce(0, +) + sep * CGFloat(groups.count - 1)
+        let bg = NSRect(x: (bounds.width - total) / 2 - 12, y: bar.minY - cell.height - 18, width: total + 24, height: cell.height + 10)
+        NSColor(white: 0, alpha: 0.7).setFill()
+        NSBezierPath(roundedRect: bg, xRadius: bg.height / 2, yRadius: bg.height / 2).fill()
+        subBarRect = bg
+        var x = bg.minX + 12
+        for (g, cells) in groups.enumerated() {
+            if g > 0 {
+                NSColor(white: 1, alpha: 0.25).setFill()
+                NSRect(x: x + (sep - gap) / 2 - gap / 2 - 0.5, y: bg.minY + 8, width: 1, height: bg.height - 16).fill()
+                x += sep - gap
+            }
+            for c in cells {
+                let r = NSRect(x: x, y: bg.minY + 5, width: cell.width, height: cell.height), center = CGPoint(x: r.midX, y: r.midY)
+                if c.on {
+                    NSColor(white: 1, alpha: 0.28).setFill()
+                    NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+                }
+                switch c.pick {
+                case .shape(let t): Annotations.symbol(t.symbol, size: 14, weight: .semibold, color: .white, center: center)
+                case .stamp(let k): Annotations.symbol(k.symbol, size: 14, weight: .bold, color: .white, center: center)
+                case .fill(let f):
+                    Annotations.draw([Annotations.shape(.box, CGPoint(x: r.midX - 8, y: r.midY - 6), CGPoint(x: r.midX + 8, y: r.midY + 6), square: false,
+                                                        width: 1.5, color: CGColor(gray: 1, alpha: 1), fill: f)], in: ctx)
+                }
+                pickRects.append((r, c.pick))
+                x = r.maxX + gap
+            }
+        }
+    }
+
+    /// p 에 있는 막대 아이콘의 이름(키)과 자리. 글자 모양 막대는 칸이 곧 견본이라 이름표가 없다.
+    private func tip(at p: CGPoint) -> (text: String, rect: CGRect)? {
+        guard phase == .annotating else { return nil }
+        func named(_ title: String, _ key: String) -> String { key.isEmpty ? title : "\(title) (\(key))" }
+        if let t = toolRects.first(where: { $0.rect.contains(p) }) { return (named(t.tool.slotTitle, t.tool.keyLabel), t.rect) }
+        if let r = patternRect, r.contains(p) { return (named("선 종류", "F"), r) }
+        if let i = paletteRects.firstIndex(where: { $0.rect.contains(p) }) { return (named("색", "\(i + 1)"), paletteRects[i].rect) }
+        guard let hit = pickRects.first(where: { $0.rect.contains(p) }) else { return nil }
+        switch hit.pick {
+        case .shape(let t): return (named(t.title, t.keyLabel), hit.rect)
+        case .fill(let f): return ("채우기 \(f.title)", hit.rect)
+        case .stamp(let k): return (k.title, hit.rect)
+        }
+    }
+
+    /// 마우스가 올라간 아이콘 바로 아래에 이름을 띄운다.
+    private func drawTip() {
+        let tip = tipPoint.flatMap(tip(at:))
+        tipText = tip?.text
+        guard let tip else { return }
+        let str = NSAttributedString(string: tip.text, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.black])
+        let size = str.size()
+        let box = NSRect(x: tip.rect.midX - size.width / 2 - 8, y: tip.rect.minY - size.height - 14, width: size.width + 16, height: size.height + 6)
+        NSColor(white: 1, alpha: 0.95).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+        str.draw(at: NSPoint(x: box.minX + 8, y: box.minY + 3))
+    }
+
+    private func choose(_ pick: Pick) {
+        switch pick {
+        case .shape(let t): setTool(t)
+        case .fill(let f): Settings.shared.fillStyle = f
+        case .stamp(let k): Settings.shared.stampKind = k
+        }
+        needsDisplay = true
+    }
+
     /// 테스트용: 막대에서 도구 아이콘 위치(마지막으로 그린 기준)
     func toolRect(_ t: AnnotationTool) -> CGRect? { toolRects.first { $0.tool == t }?.rect }
 
@@ -893,10 +990,12 @@ final class OverlayView: NSView {
                 return
             }
             if let hit = toolRects.first(where: { $0.rect.contains(p) }) {
-                setTool(hit.tool)
+                // 도형 칸은 마지막에 쓴 도형으로
+                setTool(hit.tool == .box ? Settings.shared.shapeTool : hit.tool)
                 return
             }
-            if textBarRect?.contains(p) == true {
+            if subBarRect?.contains(p) == true {
+                if let hit = pickRects.first(where: { $0.rect.contains(p) }) { choose(hit.pick) }
                 if let hit = textStyleRects.first(where: { $0.rect.contains(p) }) { setTextStyle(hit.style) }
                 return
             }
@@ -931,16 +1030,18 @@ final class OverlayView: NSView {
                 lastUpWasTap = !eraseStroke(at: p)   // 지운 건 더블클릭 복사로 치지 않는다
                 return
             }
-            if tool == .number {
-                // 누를 때마다 다음 번호를 그 자리에 찍는다.
-                // 같은 자리 더블클릭은 복사: 첫 클릭에 찍힌 번호는 원한 게 아니므로 빼고 복사한다.
-                if event.clickCount >= 2, let last = strokes.last, last.tool == .number, last.rect.contains(p) {
+            if tool == .number || tool == .stamp {
+                // 누를 때마다 다음 번호나 고른 스탬프를 그 자리에 찍는다.
+                // 같은 자리 더블클릭은 복사: 첫 클릭에 찍힌 것은 원한 게 아니므로 빼고 복사한다.
+                if event.clickCount >= 2, let last = strokes.last, last.tool == tool, last.rect.contains(p) {
                     undo()
                     controller?.copy(from: self)
                     return
                 }
                 pushUndo()
-                strokes.append(Annotations.number(Annotations.nextNumber(in: strokes), at: p, color: strokeColor))
+                let size = Settings.shared[markSize: tool]
+                strokes.append(tool == .stamp ? Annotations.stamp(Settings.shared.stampKind, at: p, color: strokeColor, size: size)
+                    : Annotations.number(Annotations.nextNumber(in: strokes), at: p, color: strokeColor, size: size))
                 selectedIndex = nil
                 lastUpWasTap = false
                 needsDisplay = true
@@ -987,6 +1088,7 @@ final class OverlayView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        tipPoint = nil
         let p = convert(event.locationInWindow, from: nil)
         switch phase {
         case .selecting:
@@ -1107,7 +1209,7 @@ final class OverlayView: NSView {
             return
         }
         if cmd { return }
-        if phase == .annotating, let t = AnnotationTool.from(keyCode: event.keyCode), tools.contains(t) {
+        if phase == .annotating, let t = AnnotationTool.from(keyCode: event.keyCode), tools.contains(t.slot) {
             setTool(t)
             return
         }

@@ -5,11 +5,11 @@ enum ToolbarItem: Hashable {
     case tool(AnnotationTool)
     case pattern
 
-    static let all: [ToolbarItem] = AnnotationTool.allCases.map { .tool($0) } + [.pattern]
+    static let all: [ToolbarItem] = AnnotationTool.slots.map { .tool($0) } + [.pattern]
 
     var title: String {
         switch self {
-        case .tool(let t): return t.title
+        case .tool(let t): return t.slotTitle
         case .pattern: return "선 종류"
         }
     }

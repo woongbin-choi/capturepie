@@ -34,7 +34,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 # SIGN_IDENTITY=- 를 주면 인증서 없이(ad-hoc) 서명한다. 남에게 배포할 때 개인 인증서 정보를 넣지 않으려고 쓴다.
-IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk 'NR==1 && /\)/ {print $2}')}"
+# 배포본과 같은 Developer ID 를 먼저 고른다. 다른 인증서로 서명하면 macOS 가 다른 앱으로 보아 화면 기록 권한이 풀린다.
+IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/"Developer ID Application:/ {id=$2; exit} /\)/ && !first {first=$2} END {print id ? id : first}')}"
 if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
   # 배포용(Developer ID)은 공증 요건인 Hardened Runtime + 서명 시각 도장을 붙인다.
   if [ "${HARDENED:-0}" = "1" ]; then
