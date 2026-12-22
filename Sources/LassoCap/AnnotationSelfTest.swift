@@ -15,6 +15,13 @@ enum AnnotationSelfTest {
         (Settings.shared.linePattern, Settings.shared.lineWeight) = (.solid, .normal)
         defer { Settings.shared.annotationTool = savedTool; Settings.shared.strokeColorHex = savedColor }
         Settings.shared.strokeColorHex = "FF2626"
+        let savedTools = UserDefaults.standard.object(forKey: "toolbarTools"), savedShowsPattern = UserDefaults.standard.object(forKey: "toolbarPattern")
+        defer {
+            UserDefaults.standard.set(savedTools, forKey: "toolbarTools")
+            UserDefaults.standard.set(savedShowsPattern, forKey: "toolbarPattern")
+        }
+        func resetToolbar() { (Settings.shared.toolbarTools, Settings.shared.toolbarPattern) = (AnnotationTool.allCases, true) }
+        resetToolbar()
 
         func mouse(_ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1, flags: NSEvent.ModifierFlags = [],
                    _ w: NSWindow) -> NSEvent {
@@ -304,6 +311,21 @@ enum AnnotationSelfTest {
             click(v, w, CGPoint(x: r.midX, y: r.midY))
             return v.tool == .arrow && v.strokes.isEmpty
         }
+        // MARK: 툴바 구성
+        (Settings.shared.toolbarTools, Settings.shared.toolbarPattern) = ([.arrow, .box, .pen], false)
+        check("툴바에서 뺀 도구는 막대에도 없고 키도 안 들음, 남은 것은 고른 순서대로") { v, w, _, _ in
+            select(v, w)
+            v.setTool(.box)
+            press(v, w, kVK_ANSI_T, "ㅅ"); press(v, w, kVK_ANSI_V, "ㅍ"); press(v, w, kVK_ANSI_F, "ㄹ")
+            let ignored = v.tool == .box && v.linePattern == .solid
+            guard let bmp = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return false }
+            v.cacheDisplay(in: v.bounds, to: bmp)
+            try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(outDir)/toolbar-custom.png"))
+            guard let a = v.toolRect(.arrow), let b = v.toolRect(.box), let q = v.toolRect(.pen) else { return false }
+            press(v, w, kVK_ANSI_E, "ㄷ")
+            return ignored && v.tool == .arrow && a.minX < b.minX && b.minX < q.minX && v.toolRect(.mosaic) == nil && v.patternRect == nil
+        }
+        resetToolbar()
         // MARK: 손(이동) 도구
         check("V(한글 ㅍ) → 손 도구, 네모를 끌어 옮기면 새 자리에 그려짐") { v, w, _, pb in
             select(v, w); v.setTool(.box)

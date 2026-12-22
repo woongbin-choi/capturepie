@@ -114,6 +114,90 @@ enum ScrollSelfTest {
             check("놓쳤다가 다시 이어지면 끊김 아님", !r.isLost && r.lostCount == 1)
         }
 
+        // 3-2-0) 구간 잇기: 놓쳐도 계속 잇고, 되돌아오면 틈을 메우고, 끝까지 빠진 자리는 띠로 남긴다
+        do {
+            func run(_ ps: [Int]) -> (ScrollChain, [ScrollStitcher.Outcome]) {
+                let c = ScrollChain(width: W, height: H, maxHeight: 100_000, gapHeight: 48)
+                return (c, ps.map { c.add(frame(at: $0)) })
+            }
+            /// 문서 [a, b) 줄들 사이에 띠를 넣은 정답(띠 자리는 비교에서 뺀다)
+            func check2(_ c: ScrollChain, _ spans: [Range<Int>], _ name: String) {
+                let gaps = c.gaps
+                guard let img = c.finish(), let g = ScrollFrame(image: img) else { check(name, false, "그림 없음"); return }
+                var want = header, skip: [Range<Int>] = []
+                for (i, s) in spans.enumerated() {
+                    if i > 0 { let r = want.count / (W * 4); skip.append(r..<(r + 48)); want += [UInt8](repeating: 0, count: 48 * W * 4) }
+                    want += doc.pixels[(s.lowerBound * W * 4)..<(s.upperBound * W * 4)]
+                }
+                want += footer
+                var bad = 0
+                if want.count == g.pixels.count {
+                    for r in 0..<g.height where !skip.contains(where: { $0.contains(r) }) {
+                        for i in stride(from: r * W * 4, to: (r + 1) * W * 4, by: 4) where (0..<3).contains(where: { abs(Int(want[i + $0]) - Int(g.pixels[i + $0])) > 4 }) { bad += 1 }
+                    }
+                }
+                check(name, want.count == g.pixels.count && bad * 1000 <= g.height * W && gaps == spans.count - 1,
+                      "높이 \(g.height)/\(want.count / (W * 4)), 다른 화소 \(bad), 빠짐 \(gaps)")
+                save(img, "gap-\(spans.count)")
+            }
+            let (a, ao) = run([0, 300, 1500, 1800, 2100])
+            check("놓친 장만 놓침, 그 뒤는 다시 이어짐", ao[2] == .lost && ao[3] != .lost && ao[4] != .lost, "\(ao)")
+            let t = a.thumbnail()
+            check("빠진 곳이 있어도 미리보기에 모두 보임", a.gaps == 1 && t?.width == 120 && abs((t?.height ?? 0) - a.rows / 5 - 3) <= 2, "\(t?.height ?? -1) / \(a.rows)")
+            check2(a, [0..<900, 1500..<2700], "놓쳐도 계속 잇고 빠진 자리는 띠로 표시")
+            check2(run([0, 300, 1500, 1800, 1500, 1200, 900, 600]).0, [0..<2400], "천천히 되돌아가면 틈이 메워짐")
+            check2(run([0, 300, 1500, 1800, 1500, 1300]).0, [0..<900, 1300..<2400], "되돌아가다 만 만큼은 채워짐")
+            check2(run([0, 300, 1500, 1800, 1500, 1200, 900, 600, 900, 1800, 2100]).0, [0..<2700], "메운 뒤 다시 내려가 계속 이어짐")
+            check2(run([0, 300, 1500, 1800, 2100, 500, 800, 1100, 1400]).0, [0..<2700], "훌쩍 되돌아가 다시 내려와도 틈이 메워짐")
+            check2(run([0, 300, 1500, 1800, 2100, 0]).0, [0..<900, 1500..<2700], "다 찍고 맨 위로 훌쩍 올라가도 그대로")
+            check2(run([0, 300, 1100, 2000, 1000, 700]).0, [0..<1600], "굴리는 도중 스쳐 간 한 장은 남기지 않음")
+            check2(run([0, 1500]).0, [0..<600, 1500..<2100], "딱 두 장뿐이고 안 겹쳐도 둘 다 남음")
+            check2(run([0, 300, 1100, 1300, 2200, 2400]).0, [0..<900, 1100..<1900, 2200..<3000], "두 번 놓치면 띠도 두 개")
+            // 다른 창이 잠깐 앞을 가렸다가 사라지면 흔적이 없다
+            let c = ScrollChain(width: W, height: H, maxHeight: 100_000, gapHeight: 48)
+            for p in [0, 300] { c.add(frame(at: p)) }
+            if let other = makeDoc(width: W, height: H, seed: 99) { c.add(other) }
+            for p in [300, 600] { c.add(frame(at: p)) }
+            check2(c, [0..<1200], "다른 창이 잠깐 가려도 빠진 자리가 안 생김")
+            // 최대 높이는 구간을 모두 합쳐 센다
+            let m = ScrollChain(width: W, height: H, maxHeight: 1700, gapHeight: 48)
+            let mo = [0, 300, 1500, 1800, 2100].map { m.add(frame(at: $0)) }
+            check("최대 높이는 구간을 합쳐서 셈", mo.last == .full && m.rows <= 1700, "\(mo) \(m.rows)")
+        }
+
+        // 3-2-1) 브라우저가 막 드러난 아래쪽을 아직 다 못 그린 장(빈칸·이전 자리 그림)이 섞여도 결과는 원본과 같음
+        do {
+            // 몸통 아래 k 줄을 덜 그린 모양으로: 짝수 장은 흰 칸, 홀수 장은 이전 자리 내용이 남은 칸
+            func unpainted(_ p: Int, prev: Int, k: Int, stale: Bool) -> ScrollFrame {
+                var fr = frame(at: p)
+                let y0 = 60 + view - k
+                for r in y0..<(60 + view) {
+                    for x in 0..<W {
+                        let i = (r * W + x) * 4
+                        if stale {
+                            let j = ((prev + r - 60) * W + x) * 4
+                            fr.pixels[i] = doc.pixels[j]; fr.pixels[i + 1] = doc.pixels[j + 1]; fr.pixels[i + 2] = doc.pixels[j + 2]
+                        } else {
+                            fr.pixels[i] = 255; fr.pixels[i + 1] = 255; fr.pixels[i + 2] = 255
+                        }
+                    }
+                }
+                return fr
+            }
+            let s = ScrollStitcher(width: W, height: H, maxHeight: 100_000)
+            _ = s.add(frame(at: 0))
+            var p = 0, n = 0, lost = 0
+            for step in [9, 23, 41, 17, 60, 33, 12, 70, 48, 26, 55, 38, 64, 21, 45, 30, 66, 52, 19, 40] {
+                let prev = p; p += step; n += 1
+                if s.add(unpainted(p, prev: prev, k: 28 + (n % 3) * 10, stale: n % 2 == 1)) == .lost { lost += 1 }
+            }
+            _ = s.add(frame(at: p))       // 멈추면 다 그려진 장이 온다
+            let img0 = s.finish()
+            // 색 차이 합 12 이하는 같은 화소로 보고 굳히므로 채널마다 4 까지는 같다고 본다
+            let (ok, note) = same(img0, expected(to: p), tolerance: 4)
+            check("아래쪽이 덜 그려진 장이 섞여도 원본과 같음", ok && note == "다른 화소 0" && lost == 0, "\(note), 놓침 \(lost)")
+        }
+
         // 3-3) 화면에 떠 있는 것(고양이 스티커 같은 것)은 걷어내고 뒤 내용으로 채움
         do {
             // 장 안 자리(화면 기준)에 늘 같은 그림을 덮는다
@@ -136,7 +220,7 @@ enum ScrollSelfTest {
             while p < 2000 { p += 137; _ = s.add(stamp(frame(at: p), rect: mid)) }
             let midImg = s.finish()
             let (ok, note) = same(midImg, expected(to: p))
-            check("가운데 떠 있는 그림은 결과에서 걷어냄", ok && note == "다른 화소 0" && s.floatingPixels > 0, "\(note), 찾은 화소 \(s.floatingPixels)")
+            check("가운데 떠 있는 그림은 결과에서 걷어냄", ok && note == "다른 화소 0" && s.correctedPixels > 0, "\(note), 바로잡은 화소 \(s.correctedPixels)")
             save(midImg, "floating-mid")
 
             // 아래쪽(새 줄이 붙는 자리)에 걸친 것: 마지막 장 자리만 남고 나머지는 걷어냄
@@ -228,7 +312,12 @@ enum ScrollSelfTest {
             var lost = 0
             for f in frames where s.add(f) == .lost { lost += 1 }
             let ms = Date().timeIntervalSince(t) * 1000 / Double(frames.count)
-            check("큰 영역 한 장 처리 시간", lost == 0 && ms < 400, String(format: "%.0fms/장", ms))
+            #if DEBUG
+            let limit = 1500.0      // 최적화하지 않은 빌드는 수십 배 느리다. 실제 속도는 release 로 본다
+            #else
+            let limit = 50.0        // 1초에 20장
+            #endif
+            check("큰 영역 한 장 처리 시간", lost == 0 && ms < limit, String(format: "%.0fms/장", ms))
         }
 
         // 10) 화면 쪽: 줄 끝 여백이 있는 픽셀 버퍼 옮기기, 미리보기 자리, 막대 안내
@@ -261,10 +350,11 @@ enum ScrollSelfTest {
             let bar = ScrollBarView(frame: CGRect(x: 0, y: 0, width: 600, height: 44))
             func text() -> String { (bar.subviews.compactMap { $0 as? NSTextField }.first?.stringValue) ?? "" }
             bar.state = .framing(hotkey: "⌥9"); let t1 = text(), b1 = bar.mainButton.title
-            bar.state = .capturing(points: 12345, lost: false); let t2 = text(), b2 = bar.mainButton.title
-            bar.state = .capturing(points: 12345, lost: true); let t3 = text()
-            check("막대 안내 글", b1 == "시작" && t1.contains("⌥9") && b2 == "완료" && t2.contains("12,345pt") && t3.contains("너무 빨라요"),
-                  "\(t1) / \(t2) / \(t3)")
+            bar.state = .capturing(points: 12345, gaps: 0, lost: false); let t2 = text(), b2 = bar.mainButton.title
+            bar.state = .capturing(points: 12345, gaps: 1, lost: true); let t3 = text()
+            bar.state = .capturing(points: 12345, gaps: 2, lost: false); let t4 = text()
+            check("막대 안내 글", b1 == "시작" && t1.contains("⌥9") && b2 == "완료" && t2.contains("12,345pt") && t3.contains("위로 되돌리면") && t4.contains("2곳 빠짐"),
+                  "\(t1) / \(t2) / \(t3) / \(t4)")
         }
         return failures
     }

@@ -5,6 +5,8 @@ import ScreenCaptureKit
 struct ScrollProgress {
     var outcome: ScrollStitcher.Outcome
     var pixelHeight: Int
+    /// 놓쳐서 빠진 곳 수
+    var gaps: Int
     var thumbnail: CGImage?
 }
 
@@ -16,9 +18,11 @@ final class ScrollGrabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     /// 잇기 큐(무거운 계산)
     private let work = DispatchQueue(label: "lassocap.scroll.stitch")
     private let lock = NSLock()
-    private var pending: ScrollFrame?
+    /// 잇는 동안 쌓아 둘 장 수. 넘치면 마지막 장만 새 것으로 바꾼다
+    static let queueLimit = 6
+    private var pending: [ScrollFrame] = []
     private var busy = false
-    private var stitcher: ScrollStitcher?
+    private var stitcher: ScrollChain?
     private var stream: SCStream?
     private var stopped = false
 
@@ -47,8 +51,8 @@ final class ScrollGrabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         cfg.colorSpaceName = CGColorSpace.sRGB
         cfg.queueDepth = 4
         lock.withLock {
-            stitcher = ScrollStitcher(width: w, height: h, maxHeight: Int(maxPoints * scale))
-            pending = nil
+            stitcher = ScrollChain(width: w, height: h, maxHeight: Int(maxPoints * scale), gapHeight: Int(24 * scale))
+            pending = []
             busy = false
             stopped = false
         }
@@ -59,9 +63,9 @@ final class ScrollGrabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     /// 찍기를 멈추고, 남은 장까지 이은 뒤 한 장으로 돌려준다.
-    /// interrupted: 마지막 장들을 못 맞춘 채 끝나 그 뒤가 빠졌다.
+    /// gaps: 너무 빨라 빠진 곳 수(결과 그 자리에 표시돼 있다).
     @MainActor
-    func finish() async -> (image: CGImage?, interrupted: Bool) {
+    func finish() async -> (image: CGImage?, gaps: Int) {
         let s = stream
         stream = nil
         try? await s?.stopCapture()
@@ -70,13 +74,13 @@ final class ScrollGrabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 self.lock.lock()
                 self.stopped = true
                 let last = self.pending
-                self.pending = nil
+                self.pending = []
                 let st = self.stitcher
                 self.stitcher = nil
                 self.lock.unlock()
-                if let last { st?.add(last) }
-                let interrupted = st?.isLost ?? false
-                cont.resume(returning: (st?.finish(), interrupted))
+                for f in last { st?.add(f) }
+                let gaps = st?.gaps ?? 0
+                cont.resume(returning: (st?.finish(), gaps))
             }
         }
     }
@@ -85,7 +89,7 @@ final class ScrollGrabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     func cancel() {
         let s = stream
         stream = nil
-        lock.withLock { stopped = true; stitcher = nil; pending = nil }
+        lock.withLock { stopped = true; stitcher = nil; pending = [] }
         Task { try? await s?.stopCapture() }
     }
 
@@ -99,7 +103,7 @@ final class ScrollGrabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         guard let frame = Self.copy(pb) else { return }
         lock.lock()
         if stopped { lock.unlock(); return }
-        pending = frame
+        if pending.count < Self.queueLimit { pending.append(frame) } else { pending[pending.count - 1] = frame }
         let start = !busy
         if start { busy = true }
         lock.unlock()
@@ -113,11 +117,11 @@ final class ScrollGrabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private func drain() {
         while true {
             lock.lock()
-            guard !stopped, let f = pending, let st = stitcher else { busy = false; lock.unlock(); return }
-            pending = nil
+            guard !stopped, let st = stitcher, !pending.isEmpty else { busy = false; lock.unlock(); return }
+            let f = pending.removeFirst()
             lock.unlock()
             let o = st.add(f)
-            let p = ScrollProgress(outcome: o, pixelHeight: max(st.rows, st.height), thumbnail: st.thumbnail())
+            let p = ScrollProgress(outcome: o, pixelHeight: st.rows, gaps: st.gaps, thumbnail: st.thumbnail())
             DispatchQueue.main.async { self.onProgress?(p) }
         }
     }
@@ -160,8 +164,8 @@ final class ScrollCaptureController {
 
     var isVisible: Bool { glass.isVisible }
     var isCapturing: Bool { phase != .framing }
-    /// 다 이었을 때(이미지, 찍은 화면, 끊긴 채 끝났는지). 이미지가 nil 이면 실패.
-    var onFinished: ((CGImage?, NSScreen?, Bool) -> Void)?
+    /// 다 이었을 때(이미지, 찍은 화면, 빠진 곳 수). 이미지가 nil 이면 실패.
+    var onFinished: ((CGImage?, NSScreen?, Int) -> Void)?
     var onError: ((Error) -> Void)?
 
     init() {
@@ -262,7 +266,7 @@ final class ScrollCaptureController {
         scale = s.backingScaleFactor
         phase = .starting
         setLocked(true)
-        bar.state = .capturing(points: 0, lost: false)
+        bar.state = .capturing(points: 0, gaps: 0, lost: false)
         previewView.image = nil
         layoutPreview()
         preview.orderFrontRegardless()
@@ -287,7 +291,7 @@ final class ScrollCaptureController {
             let result = await grabber.finish()
             let s = screen
             close()
-            onFinished?(result.image, s, result.interrupted)
+            onFinished?(result.image, s, result.gaps)
         }
     }
 
@@ -295,7 +299,7 @@ final class ScrollCaptureController {
         guard phase == .capturing || phase == .starting else { return }
         let points = Int((CGFloat(p.pixelHeight) / scale).rounded())
         let lost = p.outcome == .lost
-        bar.state = .capturing(points: points, lost: lost)
+        bar.state = .capturing(points: points, gaps: p.gaps, lost: lost)
         glassView.recordingTint = lost ? NSColor(srgbRed: 1, green: 0.6, blue: 0.1, alpha: 1)
             : NSColor(srgbRed: 0.2, green: 0.6, blue: 1, alpha: 1)
         if let t = p.thumbnail { previewView.image = t }
@@ -385,7 +389,7 @@ final class ScrollPreviewView: NSView {
 final class ScrollBarView: NSView {
     enum State: Equatable {
         case framing(hotkey: String?)
-        case capturing(points: Int, lost: Bool)
+        case capturing(points: Int, gaps: Int, lost: Bool)
         case finishing
     }
 
@@ -424,12 +428,15 @@ final class ScrollBarView: NSView {
             mainButton.isEnabled = true
             label.stringValue = "틀을 맞추고 시작 · Enter\(hotkey.map { " · \($0)" } ?? "")"
             label.textColor = NSColor(white: 0.65, alpha: 1)
-        case .capturing(let points, let lost):
+        case .capturing(let points, let gaps, let lost):
             mainButton.title = "완료"
             mainButton.isEnabled = true
             if lost {
-                label.stringValue = "너무 빨라요 · 조금 위로 굴려 주세요"
+                label.stringValue = "일부 빠짐 · 위로 되돌리면 채워져요"
                 label.textColor = NSColor(srgbRed: 1, green: 0.7, blue: 0.3, alpha: 1)
+            } else if gaps > 0 {
+                label.stringValue = "\(ScrollLayout.height(points))pt 이어짐 · \(gaps)곳 빠짐"
+                label.textColor = .white
             } else {
                 label.stringValue = points == 0 ? "틀 안을 아래로 천천히 굴리세요" : "\(ScrollLayout.height(points))pt 이어짐 · Enter 로 완료"
                 label.textColor = .white

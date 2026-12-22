@@ -47,6 +47,10 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var recording = false
     @Published private(set) var note: Note?
 
+    @Published private(set) var toolbarTools: [AnnotationTool] = AnnotationTool.allCases
+    @Published private(set) var toolbarPattern = true
+    /// 마지막 그리는 도구를 빼려다 막혔는지
+    @Published private(set) var toolbarRefused = false
     @Published private(set) var palette: [String] = []
     @Published private(set) var strokeHex = ""
     @Published var fillWhite = true { didSet { if !loading { store.fillWhite = fillWhite } } }
@@ -94,6 +98,9 @@ final class SettingsModel: ObservableObject {
         wheelCount = store.wheelCount
         wheelSlots = store.wheelSlots
         paused = store.hotkeysPaused
+        toolbarTools = store.toolbarTools
+        toolbarPattern = store.toolbarPattern
+        toolbarRefused = false
         palette = store.palette
         strokeHex = store.strokeColorHex
         fillWhite = store.fillWhite
@@ -284,6 +291,62 @@ final class SettingsModel: ObservableObject {
         setWheelCount(8)
         wheelSlots = Settings.defaultWheelSlots
         store.wheelSlots = wheelSlots
+    }
+
+    // MARK: 캡처 툴바 구성
+
+    var toolbarLayout: ToolbarLayout { ToolbarLayout(toolCount: toolbarTools.count, showsPattern: toolbarPattern, colorCount: palette.count) }
+    var isDefaultToolbar: Bool { toolbarTools == AnnotationTool.allCases && toolbarPattern }
+    /// 툴바에서 뺀 것들. 순서는 늘 처음 구성 순서.
+    var toolbarRemoved: [ToolbarItem] { ToolbarItem.all.filter { !inToolbar($0) } }
+
+    func inToolbar(_ item: ToolbarItem) -> Bool {
+        switch item {
+        case .tool(let t): return toolbarTools.contains(t)
+        case .pattern: return toolbarPattern
+        }
+    }
+
+    /// 도구를 gap 번째 틈에 넣는다. 이미 있으면 그리로 옮긴다. nil 이면 맨 뒤. 선 종류는 자리가 정해져 있다.
+    func putInToolbar(_ item: ToolbarItem, gap: Int? = nil) {
+        toolbarRefused = false
+        switch item {
+        case .pattern: toolbarPattern = true
+        case .tool(let t):
+            var tools = toolbarTools, at = gap ?? tools.count
+            if let from = tools.firstIndex(of: t) {
+                tools.remove(at: from)
+                if from < at { at -= 1 }
+            }
+            tools.insert(t, at: min(max(at, 0), tools.count))
+            toolbarTools = tools
+        }
+        saveToolbar()
+    }
+
+    /// 그리는 도구는 하나 이상 남긴다.
+    func removeFromToolbar(_ item: ToolbarItem) {
+        toolbarRefused = false
+        switch item {
+        case .pattern: toolbarPattern = false
+        case .tool(let t):
+            let left = toolbarTools.filter { $0 != t }
+            guard left.contains(where: \.draws) else { toolbarRefused = true; return }
+            toolbarTools = left
+        }
+        saveToolbar()
+    }
+
+    func resetToolbar() {
+        toolbarRefused = false
+        toolbarTools = AnnotationTool.allCases
+        toolbarPattern = true
+        saveToolbar()
+    }
+
+    private func saveToolbar() {
+        store.toolbarTools = toolbarTools
+        store.toolbarPattern = toolbarPattern
     }
 
     // MARK: 색

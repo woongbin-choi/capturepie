@@ -23,6 +23,14 @@ enum SettingsSelfTest {
         }
         let savedPattern = s.linePattern
         defer { s.linePattern = savedPattern }
+        let ud = UserDefaults.standard, toolbarBefore = (ud.object(forKey: "toolbarTools"), ud.object(forKey: "toolbarPattern"), ud.object(forKey: "annotationTool"))
+        defer {
+            ud.set(toolbarBefore.0, forKey: "toolbarTools")
+            ud.set(toolbarBefore.1, forKey: "toolbarPattern")
+            ud.set(toolbarBefore.2, forKey: "annotationTool")
+        }
+        s.toolbarTools = AnnotationTool.allCases
+        s.toolbarPattern = true
         s.linePattern = .solid
         s.resetHotkeys()
         UserDefaults.standard.removeObject(forKey: "wheelCount")
@@ -137,6 +145,37 @@ enum SettingsSelfTest {
         m.resetWheel()
         check("처음 구성으로", m.isDefaultWheel && s.wheelCount == 8 && s.wheelSlots == Settings.defaultWheelSlots)
 
+        // MARK: 캡처 툴바 구성
+        check("툴바 처음 구성은 도구 전부와 선 종류", m.isDefaultToolbar && m.toolbarRemoved.isEmpty)
+        s.annotationTool = .mosaic
+        m.removeFromToolbar(.tool(.mosaic))
+        m.removeFromToolbar(.pattern)
+        check("빼면 저장되고 뺀 목록에 나옴", !s.toolbarTools.contains(.mosaic) && s.toolbarTools.count == 10 && !s.toolbarPattern
+              && m.toolbarRemoved == [.tool(.mosaic), .pattern])
+        check("마지막에 쓴 도구를 뺐으면 네모로 시작", s.annotationTool == .box)
+        m.removeFromToolbar(.tool(.box))
+        check("네모도 뺐으면 남은 첫 번째 그리는 도구로 시작", s.annotationTool == .pen)
+        m.putInToolbar(.tool(.mosaic), gap: 0)
+        let front = s.toolbarTools.first == .mosaic
+        m.putInToolbar(.tool(.mosaic), gap: 3)
+        let moved3 = Array(s.toolbarTools.prefix(4)) == [.move, .erase, .mosaic, .pen]
+        m.putInToolbar(.tool(.mosaic), gap: 2)
+        let stay = Array(s.toolbarTools.prefix(4)) == [.move, .erase, .mosaic, .pen]
+        m.putInToolbar(.tool(.box))
+        check("넣을 자리를 고르고, 옮기고, 누르면 맨 뒤로", front && moved3 && stay && s.toolbarTools.last == .box && Set(s.toolbarTools).count == 11)
+        for t in AnnotationTool.allCases where t != .pen { m.removeFromToolbar(.tool(t)) }
+        m.removeFromToolbar(.tool(.pen))
+        check("마지막 그리는 도구는 안 빠지고 이유를 알림", s.toolbarTools == [.pen] && m.toolbarRefused)
+        ud.set(["arrow", "arrow", "nope", "move"], forKey: "toolbarTools")
+        let cleaned = s.toolbarTools == [.arrow, .move]
+        ud.set(["move", "erase"], forKey: "toolbarTools")
+        check("잘못 저장된 구성: 겹치거나 모르는 것은 버리고, 그릴 게 없으면 처음 구성", cleaned && s.toolbarTools == AnnotationTool.allCases)
+        m.resetToolbar()
+        check("처음 구성으로 돌리면 저장값도 지움(새 도구가 바로 보이게)", m.isDefaultToolbar && !m.toolbarRefused && ud.object(forKey: "toolbarTools") == nil)
+        let lay = m.toolbarLayout
+        check("막대에서 놓은 자리 → 틈", lay.gap(at: -20) == 0 && lay.gap(at: lay.toolX(0) + 10) == 0 && lay.gap(at: lay.toolX(0) + 20) == 1
+              && lay.gap(at: lay.toolX(4) + 10) == 4 && lay.gap(at: 9999) == 11)
+
         // MARK: 스타일
         check("옛 색이 4칸에 없으면 1번 칸에 남김", Settings.initialPalette(current: "a855f7") == ["A855F7", "FFD600", "22C55E", "2F7BFF"]
               && Settings.initialPalette(current: "22C55E") == Settings.defaultPalette && Settings.initialPalette(current: nil) == Settings.defaultPalette)
@@ -176,6 +215,17 @@ enum SettingsSelfTest {
         check("원의 맨 위 칸을 클릭하면 전체 화면이 골라짐", m.kind == .fullscreen)
         click(240 + 150, 284)
         check("원의 오른쪽 칸을 클릭하면 원이 골라짐", m.kind == .ellipse)
+        // 8칸 모두, 그리고 가운데 단추 모서리와 맞닿는 안쪽 구석까지 눌리는지
+        var hit: [ShapeKind] = []
+        for radius in [150.0, 95.0] {
+            for i in 0..<8 {
+                m.selectWheel()
+                let a = RingSlice.angle(i, of: 8)
+                click(240 + radius * cos(a), 284 + radius * sin(a))
+                if !m.wheelSelected { hit.append(m.kind) }
+            }
+        }
+        check("8칸이 바깥쪽·안쪽 모두 눌림", hit == (Settings.defaultWheelSlots + Settings.defaultWheelSlots).compactMap { $0 })
         click(240, 284)
         check("원의 가운데를 클릭하면 원형 메뉴가 골라짐", m.wheelSelected)
         shot("settings-wheel.png")
@@ -223,6 +273,21 @@ enum SettingsSelfTest {
         m.setWheelCount(2); shot("settings-2.png")
         m.resetWheel()
         m.tab = .style; shot("settings-style.png")
+        // 막대는 카드 안에서 가운데. 위에서부터 머리 64 + 여백 16 + 제목 줄 뒤에 온다.
+        func at(_ i: Int) -> CGPoint { CGPoint(x: 390 - m.toolbarLayout.width / 2 + m.toolbarLayout.toolX(i) + 15, y: 130) }
+        let mosaicAt = AnnotationTool.allCases.firstIndex(of: .mosaic)!
+        dragMouse(at(mosaicAt), CGPoint(x: 390, y: 300), midShot: "settings-toolbar-drag.png")
+        check("막대에서 모자이크를 밖으로 끌면 빠짐", !m.toolbarTools.contains(.mosaic) && m.toolbarRemoved == [.tool(.mosaic)])
+        dragMouse(at(3), CGPoint(x: at(0).x - 8, y: at(0).y))
+        check("막대 안에서 네모를 맨 앞으로 끌면 순서가 바뀜", m.toolbarTools.first == .box)
+        click(110, 185)
+        check("뺀 도구를 누르면 맨 뒤에 들어감", m.toolbarTools.last == .mosaic && m.toolbarRemoved.isEmpty)
+        for t in [AnnotationTool.mosaic, .erase, .highlighter] { m.removeFromToolbar(.tool(t)) }
+        shot("settings-toolbar.png")
+        for t in AnnotationTool.allCases { m.removeFromToolbar(.tool(t)) }
+        m.removeFromToolbar(.pattern)
+        shot("settings-toolbar-min.png")
+        m.resetToolbar()
         (m.linePattern, m.arrowStyle, m.lineWeight) = (.dash, .double, .bold); shot("settings-style-dash.png")
         (m.linePattern, m.arrowStyle, m.lineWeight) = (.solid, .filled, .normal)
         m.tab = .permission; shot("settings-permission.png")

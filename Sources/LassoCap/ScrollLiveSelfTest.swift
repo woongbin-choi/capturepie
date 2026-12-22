@@ -82,12 +82,12 @@ enum ScrollLiveSelfTest {
             try? await Task.sleep(nanoseconds: 180_000_000)
         }
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let (img, interrupted) = await grabber.finish()
+        let (img, gaps) = await grabber.finish()
         win.close()
 
         let last = min(1750, maxY)
         let wantH = Int((viewPt.height + last) * scale)
-        report(img != nil && !interrupted, "결과 만들어짐, 끊기지 않음")
+        report(img != nil && gaps == 0, "결과 만들어짐, 끊기지 않음")
         report(!outcomes.contains(.lost), "놓친 장 없음 (\(outcomes.count)번 처리)")
         guard let img, let f = ScrollFrame(image: img) else { return failures + 1 }
         report(f.width == docPx.w && abs(f.height - wantH) <= 2, "크기 \(f.width)×\(f.height) (기대 \(docPx.w)×\(wantH))")
@@ -112,8 +112,8 @@ enum ScrollLiveSelfTest {
         bar.wantsLayer = true
         bar.layer?.backgroundColor = NSColor(white: 0.07, alpha: 1).cgColor
         bar.state = .framing(hotkey: "⌥9"); snap(bar, "scroll-bar-1.png")
-        bar.state = .capturing(points: 2170, lost: false); snap(bar, "scroll-bar-2.png")
-        bar.state = .capturing(points: 2170, lost: true); snap(bar, "scroll-bar-3.png")
+        bar.state = .capturing(points: 2170, gaps: 0, lost: false); snap(bar, "scroll-bar-2.png")
+        bar.state = .capturing(points: 2170, gaps: 1, lost: true); snap(bar, "scroll-bar-3.png")
         let st = ScrollStitcher(width: f.width, height: f.height, maxHeight: 100_000, thumbWidth: 100)
         _ = st.add(f)
         let pv = ScrollPreviewView(frame: CGRect(x: 0, y: 0, width: 112, height: 420))

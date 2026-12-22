@@ -2,8 +2,32 @@ import AppKit
 
 /// 화면 기록 권한 없이 자르기·합성·클립보드 쓰기를 검증한다.
 /// `LassoCap --selftest <출력폴더>` : 모양별 PNG 를 만들고, 전용 페이스트보드(일반 클립보드 아님)에 써서 되읽는다.
+/// `LassoCap --selftest <출력폴더> 스크롤 설정 …` : 고른 묶음만 돌린다(묶음 이름은 `groups`).
 enum SelfTest {
-    static func run(outDir: String) -> Int32 {
+    /// 묶음 이름과 설명
+    static let groups: [(name: String, about: String)] = [
+        ("캡처", "모양별 자르기·클립보드, 색, 오버레이 마우스·키보드"),
+        ("강조", "캡처 화면 도구(선·글자·번호·잇기 등)"),
+        ("기록", "최근 캡처"),
+        ("채우기", "빈 곳 채우기"),
+        ("합치기", "여러 장 합치기"),
+        ("스크롤", "스크롤 캡처 이어 붙이기"),
+        ("업데이트", "업데이트 확인(오프라인)"),
+        ("알림", "복사 알림, 단축키 글자"),
+        ("메뉴", "트레이 메뉴 키"),
+        ("녹화", "화면 녹화 창"),
+        ("설정", "설정 창"),
+        ("원형", "원형 메뉴"),
+    ]
+
+    static func run(outDir: String, only: [String] = []) -> Int32 {
+        let unknown = only.filter { name in !groups.contains { $0.name == name } }
+        if !unknown.isEmpty {
+            print("FAIL 모르는 묶음: \(unknown.joined(separator: ", "))")
+            for g in groups { print("  \(g.name) — \(g.about)") }
+            return 1
+        }
+        func on(_ name: String) -> Bool { only.isEmpty || only.contains(name) }
         let size = CGSize(width: 800, height: 600)
         let scale: CGFloat = 2
         guard let screen = makeFakeScreen(size: size, scale: scale) else {
@@ -22,6 +46,7 @@ enum SelfTest {
         let stroke = Stroke(path: smoothPath([CGPoint(x: 250, y: 220), CGPoint(x: 300, y: 260), CGPoint(x: 350, y: 230)], closed: false),
                             width: 6, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         var failures = 0
+        if on("캡처") {
         for kind in ShapeKind.allCases where kind != .fullscreen && kind.isCaptureShape {
             for constrained in [false, true] {
                 let path = kind.shape.path(start: start, current: end, points: circlePts, constrained: constrained)
@@ -65,16 +90,18 @@ enum SelfTest {
         }
         failures += overlayInteractionTests(screen: screen, size: size, scale: scale)
         failures += keyboardTests(screen: screen, size: size, scale: scale)
-        failures += AnnotationSelfTest.run(screen: screen, size: size, scale: scale, outDir: outDir)
-        failures += HistorySelfTest.run(screen: screen, size: size, scale: scale)
-        failures += FillSelfTest.run(screen: screen)
-        failures += CombineSelfTest.run(outDir: outDir)
-        failures += ScrollSelfTest.run(outDir: outDir)
-        failures += UpdateSelfTest.offline()
         // 전체 화면 결과 이미지(README 예시용)
         if let png = NSBitmapImageRep(cgImage: screen).representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: "\(outDir)/fullscreen.png"))
         }
+        }
+        if on("강조") { failures += AnnotationSelfTest.run(screen: screen, size: size, scale: scale, outDir: outDir) }
+        if on("기록") { failures += HistorySelfTest.run(screen: screen, size: size, scale: scale) }
+        if on("채우기") { failures += FillSelfTest.run(screen: screen) }
+        if on("합치기") { failures += CombineSelfTest.run(outDir: outDir) }
+        if on("스크롤") { failures += ScrollSelfTest.run(outDir: outDir) }
+        if on("업데이트") { failures += UpdateSelfTest.offline() }
+        if on("알림") {
         // 복사 알림 모양: 그려서 파일로 남기고 크기·문구 확인
         let toast = ToastView(title: "복사되었습니다", detail: "사각형 · 640 × 320")
         toast.frame = NSRect(origin: .zero, size: toast.fittingSize)
@@ -115,10 +142,11 @@ enum SelfTest {
             if !ok { failures += 1 }
             print("\(ok ? "PASS" : "FAIL") 단축키 표시 keyCode \(code) → \(got)")
         }
-        failures += MenuKeySelfTest.run()
-        failures += RecorderSelfTest.run(outDir: outDir)
-        failures += MainActor.assumeIsolated { SettingsSelfTest.run(outDir: outDir) }
-        failures += MainActor.assumeIsolated { WheelSelfTest.run(outDir: outDir) }
+        }
+        if on("메뉴") { failures += MenuKeySelfTest.run() }
+        if on("녹화") { failures += RecorderSelfTest.run(outDir: outDir) }
+        if on("설정") { failures += MainActor.assumeIsolated { SettingsSelfTest.run(outDir: outDir) } }
+        if on("원형") { failures += MainActor.assumeIsolated { WheelSelfTest.run(outDir: outDir) } }
         print(failures == 0 ? "ALL PASS" : "\(failures) FAIL")
         return failures == 0 ? 0 : 1
     }
@@ -221,7 +249,10 @@ enum SelfTest {
         var failures = 0
         var t: TimeInterval = 5000
         let savedColor = Settings.shared.strokeColorHex
-        defer { Settings.shared.strokeColorHex = savedColor }
+        // 내 색을 바꿔 쓰는 사람의 설정으로도 결과가 같게 기본 색으로 시작한다
+        let savedPalette = Settings.shared.palette
+        Settings.shared.palette = Settings.defaultPalette
+        defer { Settings.shared.palette = savedPalette; Settings.shared.strokeColorHex = savedColor }
 
         func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1, _ w: NSWindow) -> NSEvent {
             t += 0.05

@@ -250,6 +250,9 @@ final class OverlayView: NSView {
     private let arrowStyle = Settings.shared.arrowStyle
     private let mosaicBlock = CGFloat(Settings.shared.mosaicBlock)
     private let palette = Settings.shared.palette
+    /// 설정 창에서 고른 툴바 구성. 뺀 도구는 단축키도 듣지 않는다.
+    private let tools = Settings.shared.toolbarTools
+    private let showsPattern = Settings.shared.toolbarPattern
     private(set) var linePattern = Settings.shared.linePattern
     private var strokeColor: CGColor = Settings.shared.strokeColor
     private(set) var tool: AnnotationTool = Settings.shared.annotationTool
@@ -598,6 +601,15 @@ final class OverlayView: NSView {
         ctx.restoreGState()
     }
 
+    // 안내 문구는 툴바에 있는 도구만 말한다
+    private var moveHint: String? { tools.contains(.move) ? "V 이동" : nil }
+    private var eraseHint: String { tools.contains(.erase) ? "X/우클릭 지우기" : "우클릭 지우기" }
+    private var toolsHint: String? {
+        let drawing = tools.filter(\.draws).count
+        if drawing == AnnotationTool.allCases.filter(\.draws).count { return "Q~Y A~D 도구" }
+        return drawing > 1 ? "글자 키로 도구 바꾸기" : nil
+    }
+
     private func drawHint() {
         let text: String
         switch phase {
@@ -613,14 +625,15 @@ final class OverlayView: NSView {
             } else if linkStart != nil {
                 text = "\(tool.title) · 이을 곳을 클릭 · ⇧ 45° 맞춤 · ESC/우클릭 취소"
             } else if tool == .erase {
-                text = "지우개 · 그린 것을 눌러서 하나씩 지우기 · V 이동 · Q~Y A~D 도구 · Enter/더블클릭 복사 · ⌘Z 되살리기"
+                text = ["지우개 · 그린 것을 눌러서 하나씩 지우기", moveHint, toolsHint, "Enter/더블클릭 복사 · ⌘Z 되살리기"]
+                    .compactMap { $0 }.joined(separator: " · ")
             } else if tool == .move {
                 text = (note.map { "\($0)   " } ?? "")
-                    + "이동 · 그린 것을 끌어서 옮기기 · X/우클릭 지우기 · Q~Y A~D 도구 · Enter/더블클릭 복사 · ⌘Z 되돌리기"
+                    + ["이동 · 그린 것을 끌어서 옮기기", eraseHint, toolsHint, "Enter/더블클릭 복사 · ⌘Z 되돌리기"].compactMap { $0 }.joined(separator: " · ")
             } else {
                 text = (note.map { "\($0)   " } ?? "")
-                    + [tool.title, tool.hint, tool.usesPattern ? "F \(linePattern.title)" : nil,
-                       "V 이동 · X/우클릭 지우기 · Q~Y A~D 도구 · 1~4 색", "Enter/더블클릭 복사",
+                    + [tool.title, tool.hint, tool.usesPattern && showsPattern ? "F \(linePattern.title)" : nil,
+                       moveHint, eraseHint, toolsHint, "1~4 색", "Enter/더블클릭 복사",
                        "⌘Z 되돌리기 · ESC 취소"].compactMap { $0 }.joined(separator: " · ")
             }
         }
@@ -647,18 +660,15 @@ final class OverlayView: NSView {
     /// 힌트 아래 막대: 왼쪽은 도구(키 V X, Q~Y, A~D), 가운데는 선 종류(키 F), 오른쪽은 색 동그라미(키 1~4).
     private func drawPalette(below box: NSRect) {
         let presets = palette
-        let tools = AnnotationTool.allCases
-        let d: CGFloat = 22, gap: CGFloat = 10, tw: CGFloat = 30, sep: CGFloat = 22
-        let toolsWidth = CGFloat(tools.count) * tw + CGFloat(tools.count - 1) * 4
-        let colorsWidth = CGFloat(presets.count) * d + CGFloat(presets.count - 1) * gap
-        let patternWidth: CGFloat = 38
-        let total = toolsWidth + sep + patternWidth + sep + colorsWidth
-        let bg = NSRect(x: (bounds.width - total) / 2 - 12, y: box.minY - d - 26, width: total + 24, height: d + 16)
+        let d = ToolbarLayout.color
+        let layout = ToolbarLayout(toolCount: tools.count, showsPattern: showsPattern, colorCount: presets.count)
+        let bg = NSRect(x: (bounds.width - layout.width) / 2, y: box.minY - ToolbarLayout.height - 10,
+                        width: layout.width, height: ToolbarLayout.height)
         NSColor(white: 0, alpha: 0.7).setFill()
         NSBezierPath(roundedRect: bg, xRadius: bg.height / 2, yRadius: bg.height / 2).fill()
 
         for (i, t) in tools.enumerated() {
-            let r = NSRect(x: bg.minX + 12 + CGFloat(i) * (tw + 4), y: bg.minY + 5, width: tw, height: d + 6)
+            let r = NSRect(x: bg.minX + layout.toolX(i), y: bg.minY + 5, width: ToolbarLayout.tool.width, height: ToolbarLayout.tool.height)
             if t == tool {
                 NSColor(white: 1, alpha: 0.28).setFill()
                 NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
@@ -678,27 +688,25 @@ final class OverlayView: NSView {
             drawKey(t.keyLabel, in: r)
             toolRects.append((r, t))
         }
-        let patternX = bg.minX + 12 + toolsWidth + sep
         NSColor(white: 1, alpha: 0.25).setFill()
-        for x in [patternX - sep / 2, patternX + patternWidth + sep / 2] {
-            NSRect(x: x - 0.5, y: bg.minY + 8, width: 1, height: d).fill()
+        for x in layout.separators { NSRect(x: bg.minX + x - 0.5, y: bg.minY + 8, width: 1, height: d).fill() }
+        if showsPattern {
+            // 선 종류: 지금 무늬를 그대로 보여 준다. 안 먹는 도구에서는 흐리게.
+            let pr = NSRect(x: bg.minX + layout.patternX, y: bg.minY + 5, width: ToolbarLayout.pattern, height: ToolbarLayout.tool.height)
+            let ink = CGColor(gray: 1, alpha: tool.usesPattern ? 1 : 0.35)
+            if let ctx = NSGraphicsContext.current?.cgContext {
+                Annotations.draw([Annotations.line(CGPoint(x: pr.minX + 4, y: pr.midY + 1), CGPoint(x: pr.maxX - 4, y: pr.midY + 1),
+                                                   width: 2.5, color: ink, pattern: linePattern)], in: ctx)
+            }
+            drawKey("F", in: pr)
+            patternRect = pr
         }
-        // 선 종류: 지금 무늬를 그대로 보여 준다. 안 먹는 도구에서는 흐리게.
-        let pr = NSRect(x: patternX, y: bg.minY + 5, width: patternWidth, height: d + 6)
-        let ink = CGColor(gray: 1, alpha: tool.usesPattern ? 1 : 0.35)
-        if let ctx = NSGraphicsContext.current?.cgContext {
-            Annotations.draw([Annotations.line(CGPoint(x: pr.minX + 4, y: pr.midY + 1), CGPoint(x: pr.maxX - 4, y: pr.midY + 1),
-                                               width: 2.5, color: ink, pattern: linePattern)], in: ctx)
-        }
-        drawKey("F", in: pr)
-        patternRect = pr
 
         if let style = activeTextStyle { drawTextBar(below: bg, style: style) }
 
         let current = Settings.hex(from: NSColor(cgColor: strokeColor) ?? .red)
-        let colorsX = patternX + patternWidth + sep
         for (i, hex) in presets.enumerated() {
-            let r = NSRect(x: colorsX + CGFloat(i) * (d + gap), y: bg.minY + 8, width: d, height: d)
+            let r = NSRect(x: bg.minX + layout.colorX(i), y: bg.minY + 8, width: d, height: d)
             NSColor(cgColor: Settings.color(hex: hex))?.setFill()
             NSBezierPath(ovalIn: r).fill()
             let ring = NSBezierPath(ovalIn: r.insetBy(dx: -3, dy: -3))
@@ -1099,11 +1107,11 @@ final class OverlayView: NSView {
             return
         }
         if cmd { return }
-        if phase == .annotating, let t = AnnotationTool.from(keyCode: event.keyCode) {
+        if phase == .annotating, let t = AnnotationTool.from(keyCode: event.keyCode), tools.contains(t) {
             setTool(t)
             return
         }
-        if phase == .annotating, event.keyCode == UInt16(kVK_ANSI_F) {
+        if phase == .annotating, showsPattern, event.keyCode == UInt16(kVK_ANSI_F) {
             cyclePattern()
             return
         }

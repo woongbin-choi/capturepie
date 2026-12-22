@@ -360,12 +360,34 @@ final class Settings {
         }
     }
 
-    /// 마지막에 쓴 강조 도구 (기본: 네모)
+    /// 캡처 툴바에 보일 도구와 순서. 겹치거나 모르는 이름은 버리고, 그리는 도구가 하나도 없으면 처음 구성으로 본다.
+    /// 처음 구성은 저장하지 않는다. 그래야 툴바를 안 바꾼 사람에게는 새 도구가 바로 보인다.
+    var toolbarTools: [AnnotationTool] {
+        get {
+            var seen = Set<AnnotationTool>()
+            let tools = (d.stringArray(forKey: "toolbarTools") ?? []).compactMap(AnnotationTool.init(rawValue:)).filter { seen.insert($0).inserted }
+            return tools.contains(where: \.draws) ? tools : AnnotationTool.allCases
+        }
+        set {
+            if newValue == AnnotationTool.allCases { d.removeObject(forKey: "toolbarTools") }
+            else { d.set(newValue.map(\.rawValue), forKey: "toolbarTools") }
+        }
+    }
+
+    /// 캡처 툴바에 선 종류(F)를 둘지
+    var toolbarPattern: Bool {
+        get { d.object(forKey: "toolbarPattern") as? Bool ?? true }
+        set { d.set(newValue, forKey: "toolbarPattern") }
+    }
+
+    /// 마지막에 쓴 강조 도구 (기본: 네모). 툴바에서 뺀 도구면 남은 것 중 첫 번째 그리는 도구.
     var annotationTool: AnnotationTool {
         get {
             // 이동·지우개는 그려 둔 게 없을 때 시작하면 헷갈리므로 기억하지 않는다
             let t = d.string(forKey: "annotationTool").flatMap(AnnotationTool.init(rawValue:)) ?? .box
-            return t.draws ? t : .box
+            let tools = toolbarTools
+            if t.draws, tools.contains(t) { return t }
+            return tools.contains(.box) ? .box : tools.first(where: \.draws) ?? .box
         }
         set { d.set(newValue.rawValue, forKey: "annotationTool") }
     }

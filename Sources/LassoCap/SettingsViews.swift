@@ -166,6 +166,13 @@ private struct ActionsTab: View {
                     wheelButton
                 }
                 .frame(width: ring, height: ring)
+                // 칸마다 onHover 를 붙이면 감지 영역이 원 전체 사각형이라, 맨 위 칸이 아래 칸의 클릭을 막는다(macOS 27.3).
+                .onContinuousHover(coordinateSpace: .named("board")) { phase in
+                    guard case .active(let p) = phase else { (hover, hoverWheel) = (nil, false); return }
+                    let i = slot(at: p), center = hypot(p.x - ring / 2, p.y - ring / 2) <= inner
+                    if hover != i { hover = i }
+                    if hoverWheel != center { hoverWheel = center }
+                }
                 shelf
             }
             .frame(width: ring)
@@ -274,7 +281,6 @@ private struct ActionsTab: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .onHover { hoverWheel = $0 }
         .accessibilityLabel("원형 메뉴, 단축키 \(model.wheelHotkey?.display ?? "없음")")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -296,7 +302,6 @@ private struct ActionsTab: View {
                 .opacity(drag?.fromRing == true && drag?.kind == k ? 0.4 : 1)
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 ? i : (hover == i ? nil : hover) }
         .accessibilityLabel(k.map { "\($0.menuTitle), 단축키 \(combo?.display ?? "없음")" } ?? "빈 칸, 고른 기능 넣기")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -404,8 +409,9 @@ private struct StyleTab: View {
     private var color: CGColor { Settings.color(hex: model.strokeHex) }
 
     var body: some View {
-        VStack(spacing: 16) {
-            Card("선과 화살표", trailing: AnyView(Text("종류는 캡처 중에 F 로도 바꿉니다.").font(.system(size: 12)).foregroundStyle(Theme.dim))) {
+        VStack(spacing: 14) {
+            ToolbarCard(model: model)
+            Card("선과 화살표", trailing: AnyView(Text(model.toolbarPattern ? "종류는 캡처 중에 F 로도 바꿉니다." : "").font(.system(size: 12)).foregroundStyle(Theme.dim))) {
                 HStack(spacing: 16) {
                     sample
                     VStack(spacing: 8) {
@@ -424,36 +430,27 @@ private struct StyleTab: View {
                     }
                 }
             }
-            HStack(spacing: 16) {
-                VStack(spacing: 16) {
-                    Card("내 색", trailing: AnyView(Button("기본 색으로") { model.resetColors() }.buttonStyle(.plain)
-                        .font(.system(size: 12)).foregroundStyle(Theme.dim)
-                        .opacity(model.palette == Settings.defaultPalette ? 0 : 1)
-                        .disabled(model.palette == Settings.defaultPalette))) {
-                        HStack(spacing: 12) { ForEach(0..<model.palette.count, id: \.self) { swatch($0) } }
-                            .frame(maxWidth: .infinity)
-                    }
-                    Card("모양 바깥") {
-                        HStack(spacing: 10) {
-                            Choice(title: "흰색", on: model.fillWhite) { model.fillWhite = true } preview: { outside(white: true) }
-                            Choice(title: "투명", on: !model.fillWhite) { model.fillWhite = false } preview: { outside(white: false) }
-                        }
+            HStack(spacing: 14) {
+                Card("모양 바깥") {
+                    HStack(spacing: 10) {
+                        Choice(title: "흰색", on: model.fillWhite) { model.fillWhite = true } preview: { outside(white: true) }
+                        Choice(title: "투명", on: !model.fillWhite) { model.fillWhite = false } preview: { outside(white: false) }
                     }
                 }
-                Card("모자이크 강도") {
-                    Spacer(minLength: 0)
-                    StylePreview.mosaic(block: model.mosaicBlock)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .frame(maxWidth: .infinity)
-                    Spacer(minLength: 0)
-                    HStack(spacing: 10) {
-                        Text("보통").foregroundStyle(Theme.dim)
+                .frame(width: 244)
+                HStack(spacing: 16) {
+                    StylePreview.mosaic(block: model.mosaicBlock).clipShape(RoundedRectangle(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("모자이크 강도").font(.system(size: 15, weight: .semibold))
+                        Spacer(minLength: 0)
                         Slider(value: $model.mosaicBlock, in: Settings.mosaicRange)
                             .accessibilityLabel("모자이크 강도")
-                        Text("강하게").foregroundStyle(Theme.dim)
+                        HStack { Text("보통"); Spacer(); Text("강하게") }.font(.system(size: 12)).foregroundStyle(Theme.dim)
                     }
-                    .font(.system(size: 12))
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.card))
             }
         }
         .fixedSize(horizontal: false, vertical: true)   // 카드가 늘어나 속이 비지 않게
@@ -493,26 +490,6 @@ private struct StyleTab: View {
         }
     }
 
-    private func swatch(_ i: Int) -> some View {
-        let on = model.palette[i] == model.strokeHex
-        return Button { model.editColor(i) } label: {
-            VStack(spacing: 6) {
-                // 캡처 화면 팔레트와 같은 크기와 고리
-                Circle()
-                    .fill(Color(cgColor: Settings.color(hex: model.palette[i])))
-                    .frame(width: 22, height: 22)
-                    .padding(3)
-                    .overlay(Circle().stroke(on ? Theme.accent : Theme.line, lineWidth: on ? 2.5 : 1))
-                Text("\(i + 1)").font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? .white : Theme.dim)
-            }
-            .frame(width: 48, height: 60)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(i + 1)번 색 #\(model.palette[i]) 바꾸기")
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
     private func outside(white: Bool) -> some View {
         StylePreview.image(CGSize(width: 96, height: 44)) { ctx in
             if white {
@@ -528,6 +505,180 @@ private struct StyleTab: View {
             ctx.fillEllipse(in: CGRect(x: 12, y: 3, width: 72, height: 38))
         }
         .clipShape(RoundedRectangle(cornerRadius: 5))
+    }
+}
+
+/// 캡처 툴바 구성. 실제 막대와 같은 크기로 그려 놓고 거기서 바로 끌어 넣고 뺀다.
+private struct ToolbarCard: View {
+    @ObservedObject var model: SettingsModel
+    /// 끌고 있는 것. at 은 카드 안쪽(막대 + 뺀 도구) 좌표.
+    @State private var drag: (item: ToolbarItem, at: CGPoint)?
+    @State private var hover: ToolbarItem?
+    private static let width: CGFloat = 708
+
+    private var layout: ToolbarLayout { model.toolbarLayout }
+    private var barX: CGFloat { (Self.width - layout.width) / 2 }
+
+    /// 막대 근처에 놓았으면 끼어들 자리, 벗어났으면 nil
+    private func gap(at p: CGPoint) -> Int? {
+        let bar = CGRect(x: barX, y: 0, width: layout.width, height: ToolbarLayout.height).insetBy(dx: -24, dy: -8)
+        return bar.contains(p) ? layout.gap(at: p.x - barX) : nil
+    }
+
+    var body: some View {
+        Card("캡처 툴바", trailing: AnyView(trailing)) {
+            VStack(spacing: 12) {
+                bar
+                shelf
+            }
+            .frame(width: Self.width)
+            .coordinateSpace(name: "toolbar")
+            .overlay(alignment: .topLeading) { ghost }
+        }
+        .zIndex(1)   // 끄는 그림이 아래 카드에 가리지 않게
+    }
+
+    private var trailing: some View {
+        HStack(spacing: 14) {
+            if model.toolbarRefused {
+                Text("그리는 도구는 하나 이상 있어야 합니다.").foregroundStyle(Theme.warn)
+            } else {
+                Text("끌어서 순서 바꾸기, 밖으로 끌어서 빼기, 색은 눌러서 바꾸기").foregroundStyle(Theme.dim)
+            }
+            if model.palette != Settings.defaultPalette { link("기본 색으로") { model.resetColors() } }
+            if !model.isDefaultToolbar { link("처음 구성으로") { model.resetToolbar() } }
+        }
+        .font(.system(size: 12))
+    }
+
+    private func link(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(.plain).foregroundStyle(Theme.accent)
+    }
+
+    // MARK: 막대
+
+    private var bar: some View {
+        ZStack(alignment: .topLeading) {
+            Capsule().fill(Theme.well)
+            ForEach(Array(model.toolbarTools.enumerated()), id: \.element) { i, t in
+                cell(.tool(t), width: ToolbarLayout.tool.width).offset(x: layout.toolX(i), y: 5)
+            }
+            ForEach(layout.separators, id: \.self) { x in
+                Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: ToolbarLayout.color).offset(x: x - 0.5, y: 8)
+            }
+            if model.toolbarPattern { cell(.pattern, width: ToolbarLayout.pattern).offset(x: layout.patternX, y: 5) }
+            ForEach(0..<model.palette.count, id: \.self) { i in swatch(i).offset(x: layout.colorX(i) - 5, y: 3) }
+            if let drag, case .tool = drag.item, let g = gap(at: drag.at) {
+                Capsule().fill(Theme.accent).frame(width: 3, height: 30)
+                    .offset(x: layout.toolX(g) - ToolbarLayout.toolGap / 2 - 1.5, y: 4)
+            }
+        }
+        .frame(width: layout.width, height: ToolbarLayout.height, alignment: .topLeading)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// 버튼이라야 창이 뒤에 있을 때도 첫 끌기를 받는다. 누르기만 하면 아무 일도 없다.
+    private func cell(_ item: ToolbarItem, width: CGFloat) -> some View {
+        Button {} label: {
+            icon(item, size: 14)
+                .frame(width: width, height: ToolbarLayout.tool.height)
+                .overlay(alignment: .bottomTrailing) {
+                    Text(item.keyLabel).font(.system(size: 8, weight: .bold)).foregroundStyle(.white.opacity(0.75)).padding(.trailing, 2)
+                }
+                .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(hover == item && drag == nil ? 0.18 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(drag?.item == item ? 0.3 : 1)
+        .onHover { hover = $0 ? item : (hover == item ? nil : hover) }
+        .help("\(item.title) (\(item.keyLabel))")
+        .highPriorityGesture(dragging(item))
+        .accessibilityLabel("\(item.title), 툴바에 있음")
+        .accessibilityAction(named: "빼기") { model.removeFromToolbar(item) }
+    }
+
+    @ViewBuilder private func icon(_ item: ToolbarItem, size: CGFloat) -> some View {
+        switch item {
+        case .tool(let t):
+            // 글자 도구 그림이 한글에서 "가가"로 바뀌지 않게. 캡처 화면은 "Aa" 다.
+            Image(systemName: t.symbol).font(.system(size: size, weight: .semibold)).environment(\.locale, Locale(identifier: "en"))
+        case .pattern:
+            StylePreview.image(CGSize(width: 38, height: 16)) { ctx in
+                Annotations.draw([Annotations.line(CGPoint(x: 4, y: 8), CGPoint(x: 34, y: 8), width: 2.5,
+                                                   color: CGColor(gray: 1, alpha: 1), pattern: model.linePattern)], in: ctx)
+            }
+        }
+    }
+
+    private func swatch(_ i: Int) -> some View {
+        let on = model.palette[i] == model.strokeHex
+        return Button { model.editColor(i) } label: {
+            Circle().fill(Color(cgColor: Settings.color(hex: model.palette[i])))
+                .frame(width: ToolbarLayout.color, height: ToolbarLayout.color)
+                .padding(3)
+                .overlay(Circle().stroke(on ? .white : .white.opacity(0.3), lineWidth: on ? 2.5 : 1))
+                .padding(2)
+                .overlay(alignment: .topLeading) {
+                    Text("\(i + 1)").font(.system(size: 9, weight: .bold)).frame(width: 12, height: 12).background(Circle().fill(.black.opacity(0.85)))
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(i + 1)번 색 바꾸기")
+        .accessibilityLabel("\(i + 1)번 색 #\(model.palette[i]) 바꾸기")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    // MARK: 뺀 도구
+
+    private var shelf: some View {
+        HStack(spacing: 4) {
+            Text("뺀 도구").font(.system(size: 12)).foregroundStyle(Theme.dim).frame(width: 50, alignment: .leading)
+            if model.toolbarRemoved.isEmpty {
+                Text("없음").font(.system(size: 12)).foregroundStyle(Theme.dim)
+            }
+            ForEach(model.toolbarRemoved, id: \.self) { item in
+                Button { model.putInToolbar(item) } label: { tile(item) }
+                    .buttonStyle(.plain)
+                    .opacity(drag?.item == item ? 0.3 : 1)
+                    .highPriorityGesture(dragging(item))
+                    .help("눌러서 넣기")
+                    .accessibilityLabel("\(item.title), 툴바에 넣기")
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: 44)
+    }
+
+    private func tile(_ item: ToolbarItem) -> some View {
+        VStack(spacing: 3) {
+            icon(item, size: 13).frame(height: 17)
+            Text(item.title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(width: 54, height: 44)
+        .background(RoundedRectangle(cornerRadius: 9).fill(.white.opacity(0.14)))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line))
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var ghost: some View {
+        if let drag {
+            tile(drag.item)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Theme.fill))
+                .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
+                .position(drag.at)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func dragging(_ item: ToolbarItem) -> some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .named("toolbar"))
+            .onChanged { drag = (item, $0.location) }
+            .onEnded { v in
+                drag = nil
+                if let g = gap(at: v.location) { model.putInToolbar(item, gap: g) }
+                else if model.inToolbar(item) { model.removeFromToolbar(item) }
+            }
     }
 }
 

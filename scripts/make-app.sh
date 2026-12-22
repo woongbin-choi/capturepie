@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 
 # Apple Silicon + 인텔 맥 양쪽에서 돌아가는 유니버설 바이너리
 swift build -c release --arch arm64 --arch x86_64
-BIN=.build/apple/Products/Release/LassoCap
+# 결과물 위치는 Swift 버전마다 다르다. 박아 두면 예전 위치에 남은 옛 파일을 조용히 넣게 되므로 도구에 물어본다
+BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/LassoCap"
 APP=dist/LassoCap.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

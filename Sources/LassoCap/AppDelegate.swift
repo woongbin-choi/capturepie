@@ -400,7 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlay?.close()
         recorder?.close()
         let s = scroller ?? ScrollCaptureController()
-        s.onFinished = { img, screen, interrupted in
+        s.onFinished = { img, screen, gaps in
             guard let img else {
                 CopyToast.show(title: "스크롤 캡처를 만들지 못했습니다", detail: "틀 안 화면이 찍히지 않았습니다",
                                duration: 2.4, symbol: "exclamationmark.triangle")
@@ -410,11 +410,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ClipboardWriter.write(img, pointScale: scale)
             CaptureHistory.shared.add(img, scale: scale, title: ShapeKind.scroll.title)
             NSSound(named: "Pop")?.play()
-            if interrupted {
-                // 끊기기 전까지는 복사해 두고, 뒤가 빠졌다는 걸 분명히 알린다
-                CopyToast.show(title: "중간에 끊겼습니다 · 앞부분만 복사",
-                               detail: "\(Int((CGFloat(img.height) / scale).rounded()))pt 까지 · 천천히 굴리거나, 주황 테두리가 뜨면 조금 위로 굴려 주세요",
-                               on: screen, duration: 3.5, symbol: "exclamationmark.triangle")
+            if gaps > 0 {
+                CopyToast.show(title: "복사됨 · \(gaps)곳 빠짐", detail: "빠진 자리에 '여기 일부 빠짐'이라고 표시했습니다",
+                               on: screen, duration: 3, symbol: "exclamationmark.triangle")
             } else {
                 CopyToast.show(detail: OverlayController.detail(title: ShapeKind.scroll.title, image: img, scale: scale), on: screen)
             }
