@@ -1,7 +1,7 @@
 import AppKit
 import ScreenCaptureKit
 
-/// `open LassoCap.app --args --bench-capture <파일>` : 단축키→오버레이 구간별 시간을 재서 파일로 남기고 종료한다.
+/// `open CapturePie.app --args --bench-capture <파일>` : 단축키→오버레이 구간별 시간을 재서 파일로 남기고 종료한다.
 /// 화면 기록 권한은 앱 번들에 걸려 있으므로 번들로 실행해야 한다.
 enum CaptureBench {
     @MainActor
@@ -9,7 +9,7 @@ enum CaptureBench {
         var lines: [String] = []
         func ms(_ a: CFAbsoluteTime, _ b: CFAbsoluteTime) -> String { String(format: "%.0fms", (b - a) * 1000) }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)   // 실제 앱처럼 메뉴바 아이콘을 둔다
-        item.button?.image = NSImage(systemSymbolName: "lasso", accessibilityDescription: nil)
+        item.button?.image = Logo.image(size: 18)
         let c0 = CFAbsoluteTimeGetCurrent()
         _ = try? await ScreenGrabber.captureAll()
         lines.append("앱 켠 뒤 첫 captureAll \(ms(c0, CFAbsoluteTimeGetCurrent()))")

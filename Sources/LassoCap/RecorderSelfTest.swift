@@ -41,14 +41,14 @@ enum RecorderSelfTest {
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let names = ["LassoCap A.mp4", "LassoCap B.mp4", "LassoCap C.mp4"]
+        let names = ["LassoCap A.mp4", "CapturePie B.mp4", "CapturePie C.mp4"]
         for (i, n) in names.enumerated() {
             let u = dir.appendingPathComponent(n)
             makeClip(u, color: [NSColor.systemBlue, .systemOrange, .systemPurple][i], seconds: i + 2)
             try? FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_000_000 + Double(i) * 60)], ofItemAtPath: u.path)
         }
-        for n in ["휴가.mp4", "LassoCap 메모.txt"] { try? Data("x".utf8).write(to: dir.appendingPathComponent(n)) }
-        check("우리 녹화만 최근 것부터", (try? RecordedClips.list(in: dir).map(\.lastPathComponent)) == names.reversed())
+        for n in ["휴가.mp4", "CapturePie 메모.txt"] { try? Data("x".utf8).write(to: dir.appendingPathComponent(n)) }
+        check("우리 녹화만 최근 것부터(예전 이름 LassoCap 도)", (try? RecordedClips.list(in: dir).map(\.lastPathComponent)) == names.reversed())
 
         let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapRecorderTest"))
         defer { pb.releaseGlobally() }
@@ -69,7 +69,7 @@ enum RecorderSelfTest {
         if let t = rc.list.thumbs.first {
             t.mouseDown(with: click(t, .leftMouseDown)); t.mouseUp(with: click(t, .leftMouseUp))
             let got = pb.readObjects(forClasses: [NSURL.self]) as? [URL]
-            check("썸네일 클릭하면 그 파일이 클립보드에", got?.first?.lastPathComponent == "LassoCap C.mp4")
+            check("썸네일 클릭하면 그 파일이 클립보드에", got?.first?.lastPathComponent == "CapturePie C.mp4")
         }
         save(rc, outDir, "recorder-idle.png")
 

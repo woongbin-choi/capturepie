@@ -8,6 +8,7 @@ enum SelfTest {
     static let groups: [(name: String, about: String)] = [
         ("캡처", "모양별 자르기·클립보드, 색, 오버레이 마우스·키보드"),
         ("강조", "캡처 화면 도구(선·글자·번호·잇기 등)"),
+        ("편집", "회전·자르기·버리기·완료 저장"),
         ("기록", "최근 캡처"),
         ("채우기", "빈 곳 채우기"),
         ("합치기", "여러 장 합치기"),
@@ -97,6 +98,7 @@ enum SelfTest {
         }
         }
         if on("강조") { failures += AnnotationSelfTest.run(screen: screen, size: size, scale: scale, outDir: outDir) }
+        if on("편집") { failures += EditSelfTest.run(screen: screen, size: size, scale: scale, outDir: outDir) }
         if on("기록") { failures += HistorySelfTest.run(screen: screen, size: size, scale: scale) }
         if on("채우기") { failures += FillSelfTest.run(screen: screen) }
         if on("합치기") { failures += CombineSelfTest.run(outDir: outDir) }

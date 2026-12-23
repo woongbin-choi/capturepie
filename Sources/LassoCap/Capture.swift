@@ -102,11 +102,34 @@ enum Cropper {
         clip.boundingBoxOfPath.intersection(CGRect(origin: .zero, size: screenSize)).integral
     }
 
+    /// 회전한 그림처럼 화면의 일부(rect)에 놓인 image 를 clip 으로 잘랐을 때의 자리. 픽셀 경계에 맞춰 다시 그려도 흐려지지 않는다.
+    static func box(of clip: CGPath, image: CGImage, in rect: CGRect) -> CGRect {
+        let s = CGFloat(image.width) / rect.width, r = clip.boundingBoxOfPath.intersection(rect)
+        guard !r.isNull else { return r }
+        // 좌표 계산의 미세한 오차로 한 픽셀이 더 붙지 않게 조금 봐준다
+        let x0 = ((r.minX - rect.minX) * s + 0.01).rounded(.down), x1 = ((r.maxX - rect.minX) * s - 0.01).rounded(.up)
+        let y0 = ((r.minY - rect.minY) * s + 0.01).rounded(.down), y1 = ((r.maxY - rect.minY) * s - 0.01).rounded(.up)
+        return CGRect(x: rect.minX + x0 / s, y: rect.minY + y0 / s, width: (x1 - x0) / s, height: (y1 - y0) / s)
+    }
+
+    /// 왼쪽(반시계)으로 90° 돌린 그림. 픽셀을 그대로 옮겨 여러 번 돌려도 화질이 그대로다.
+    static func rotatedLeft(_ image: CGImage) -> CGImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: image.height, height: image.width, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .none
+        ctx.concatenate(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: CGFloat(image.height), ty: 0))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return ctx.makeImage()
+    }
+
     /// 화면 이미지에서 clip 모양만 잘라 강조선을 합성한다. 좌표는 화면 point(좌하단 원점).
-    static func render(screenImage: CGImage, screenSize: CGSize, clip: CGPath,
+    /// imageRect: 그림이 화면 전체가 아니라 일부에 놓였을 때(회전한 뒤) 그 자리.
+    static func render(screenImage: CGImage, screenSize: CGSize, imageRect: CGRect? = nil, clip: CGPath,
                        strokes: [Stroke], fillWhite: Bool, watermark: Watermark? = nil) -> CGImage? {
-        let scale = CGFloat(screenImage.width) / screenSize.width
-        let bbox = box(of: clip, in: screenSize)
+        let area = imageRect ?? CGRect(origin: .zero, size: screenSize)
+        let scale = CGFloat(screenImage.width) / area.width
+        let bbox = imageRect.map { box(of: clip, image: screenImage, in: $0) } ?? box(of: clip, in: screenSize)
         guard !bbox.isNull, bbox.width >= 1, bbox.height >= 1 else { return nil }
         let w = Int((bbox.width * scale).rounded())
         let h = Int((bbox.height * scale).rounded())
@@ -123,18 +146,42 @@ enum Cropper {
         ctx.translateBy(x: -bbox.minX, y: -bbox.minY)
         ctx.addPath(clip)
         ctx.clip()
-        ctx.draw(screenImage, in: CGRect(origin: .zero, size: screenSize))
+        ctx.draw(screenImage, in: area)
         Annotations.draw(strokes, in: ctx)
         watermark?.draw(in: ctx, area: bbox, shape: clip, scale: scale)
         return ctx.makeImage()
     }
 }
 
+enum CaptureFile {
+    /// PNG 로 저장한다. 같은 이름이 있으면 덮어쓰지 않고 뒤에 번호를 붙인다. 저장한 자리를 돌려준다.
+    static func save(_ image: CGImage, pointScale: CGFloat, in folder: URL, date: Date = Date()) throws -> URL {
+        guard let png = ClipboardWriter.rep(image, pointScale: pointScale).representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let first = ScreenRecorder.newFileURL(date: date, in: folder, ext: "png")
+        for n in 1...99 {
+            let url = n == 1 ? first : folder.appendingPathComponent("\(first.deletingPathExtension().lastPathComponent) (\(n)).png")
+            do {
+                try png.write(to: url, options: .withoutOverwriting)
+                return url
+            } catch CocoaError.fileWriteFileExists { continue }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+}
+
 enum ClipboardWriter {
-    /// PNG + TIFF 를 함께 올린다(앱마다 읽는 형식이 달라서). pointScale 은 Retina 배율.
-    static func write(_ image: CGImage, pointScale: CGFloat, to pb: NSPasteboard = .general) {
+    /// 크기 정보에 Retina 배율을 담아, 열거나 붙였을 때 화면에서 보던 크기로 나오게 한다.
+    static func rep(_ image: CGImage, pointScale: CGFloat) -> NSBitmapImageRep {
         let rep = NSBitmapImageRep(cgImage: image)
         rep.size = NSSize(width: CGFloat(image.width) / pointScale, height: CGFloat(image.height) / pointScale)
+        return rep
+    }
+
+    /// PNG + TIFF 를 함께 올린다(앱마다 읽는 형식이 달라서). pointScale 은 Retina 배율.
+    static func write(_ image: CGImage, pointScale: CGFloat, to pb: NSPasteboard = .general) {
+        let rep = rep(image, pointScale: pointScale)
         pb.clearContents()
         if let png = rep.representation(using: .png, properties: [:]) { pb.setData(png, forType: .png) }
         if let tiff = rep.tiffRepresentation { pb.setData(tiff, forType: .tiff) }

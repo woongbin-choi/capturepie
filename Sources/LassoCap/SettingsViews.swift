@@ -287,7 +287,7 @@ private struct ActionsTab: View {
         let on = model.wheelSelected
         return Button { model.selectWheel() } label: {
             VStack(spacing: 4) {
-                Image(systemName: model.paused ? "pause.fill" : "lasso").font(.system(size: 22))
+                (model.paused ? Image(systemName: "pause.fill") : Image(nsImage: Logo.image(size: 28))).font(.system(size: 22))
                     .foregroundStyle(model.paused ? Theme.warn : Theme.accent)
                 Text(model.paused ? "일시정지됨" : "원형 메뉴").font(.system(size: 13, weight: .semibold))
                 Text(model.wheelHotkey?.display ?? "없음").font(.system(size: 14, weight: .medium))
@@ -406,7 +406,7 @@ private struct ActionsTab: View {
             case .warning(let t):
                 Text(t).foregroundStyle(Theme.warn)
             case .reserved(let c, let what):
-                Text("\(c.display) 는 \(what)에 쓰는 조합입니다. 그래도 쓰면 LassoCap 이 대신 실행됩니다.").foregroundStyle(Theme.warn)
+                Text("\(c.display) 는 \(what)에 쓰는 조합입니다. 그래도 쓰면 CapturePie 가 대신 실행됩니다.").foregroundStyle(Theme.warn)
                 SoftButton("그래도 쓰기") { model.useReserved() }
             case .bulk(let t):
                 Text(t).foregroundStyle(Theme.accent)
@@ -1099,7 +1099,7 @@ private struct PermissionTab: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            row("rectangle.dashed.badge.record", "화면 기록", "캡처와 녹화에 꼭 필요합니다. 켠 뒤에도 안 되면 LassoCap 을 다시 실행하세요.",
+            row("rectangle.dashed.badge.record", "화면 기록", "캡처와 녹화에 꼭 필요합니다. 켠 뒤에도 안 되면 CapturePie 를 다시 실행하세요.",
                 status: model.screenAllowed ? "허용됨" : "꺼져 있음", ok: model.screenAllowed, pane: "Privacy_ScreenCapture")
             row("menubar.dock.rectangle", "바탕화면 폴더", "녹화 파일을 저장하고 목록을 보여 주는 데 씁니다. 처음 쓸 때 macOS 가 물어봅니다.",
                 status: nil, ok: true, pane: "Privacy_FilesAndFolders")
@@ -1155,9 +1155,9 @@ private struct AboutTab: View {
         VStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 16) {
-                    Image(systemName: "lasso").font(.system(size: 30)).foregroundStyle(Theme.accent).frame(width: 44)
+                    Image(nsImage: Logo.image(size: 40)).foregroundStyle(Theme.accent).frame(width: 44)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("LassoCap \(Updater.shared.currentVersion)").font(.system(size: 17, weight: .semibold))
+                        Text("CapturePie \(Updater.shared.currentVersion)").font(.system(size: 17, weight: .semibold))
                         Text(status).foregroundStyle(Theme.dim)
                     }
                     Spacer()
@@ -1183,11 +1183,11 @@ private struct AboutTab: View {
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("메뉴바에 아이콘이 안 보일 때").font(.system(size: 14, weight: .semibold))
-                    Text("노치에 가려졌거나 메뉴 막대 설정에서 꺼졌을 수 있습니다. 응용 프로그램에서 LassoCap 을 한 번 더 열면 이 창이 뜹니다.")
+                    Text("노치에 가려졌거나 메뉴 막대 설정에서 꺼졌을 수 있습니다. 응용 프로그램에서 CapturePie 를 한 번 더 열면 이 창이 뜹니다.")
                         .foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                SoftButton("LassoCap 종료") { NSApp.terminate(nil) }.fixedSize()
+                SoftButton("CapturePie 종료") { NSApp.terminate(nil) }.fixedSize()
             }
             .padding(18)
             .background(RoundedRectangle(cornerRadius: 14).fill(Theme.card))

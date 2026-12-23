@@ -68,11 +68,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first!
     }
 
-    static func newFileURL(date: Date = Date()) -> URL {
+    static func newFileURL(date: Date = Date(), in folder: URL = ScreenRecorder.folder, ext: String = "mp4") -> URL {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        return folder.appendingPathComponent("LassoCap \(f.string(from: date)).mp4")
+        return folder.appendingPathComponent("CapturePie \(f.string(from: date)).\(ext)")
     }
 
     /// rect: 그 화면 안의 영역(point, 좌하단 원점). screenSize·scale 은 그 화면 것.

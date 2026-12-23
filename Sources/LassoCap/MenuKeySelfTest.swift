@@ -69,7 +69,7 @@ enum MenuKeySelfTest {
         app.menuNeedsUpdate(tray)
         let rows = tray.items.filter { !$0.isSeparatorItem }
         let names = rows.map { String($0.title.prefix { $0 != "(" && $0 != "…" }).trimmingCharacters(in: .whitespaces) }
-        check("트레이 구성 \(names)", names == ["업데이트 내역", "최근 캡처", "단축키 일시정지", "설정", "LassoCap 종료"]
+        check("트레이 구성 \(names)", names == ["업데이트 내역", "최근 캡처", "단축키 일시정지", "설정", "CapturePie 종료"]
               && rows.dropLast().allSatisfy { $0.image != nil })
         if let combo = Settings.shared.hotkeys[.rectangle], !Settings.shared.hotkeysPaused {
             let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers == UInt32(cmdKey) ? .command : .option,

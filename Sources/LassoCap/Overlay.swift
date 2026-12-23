@@ -157,15 +157,57 @@ final class OverlayController {
 
     func copy(from view: OverlayView) {
         guard view.image != nil else { pendingCopy = { [weak self, weak view] in if let view { self?.copy(from: view) } }; return }
+        guard let (img, region) = render(view) else { close(); return }
+        finishCopy(img, scale: view.scale, title: view.shape.title, region: region)
+    }
+
+    /// 지금 보이는 그대로의 결과 그림과, ⌥6 으로 다시 찍을 때 쓸 화면 자리
+    private func render(_ view: OverlayView) -> (CGImage, CaptureRegion)? {
         view.commitText()
-        guard let clip = view.selection,
-              let screenImage = view.image,
-              let img = Cropper.render(screenImage: screenImage, screenSize: view.bounds.size, clip: clip,
+        view.applyCrop()
+        guard let clip = view.selection, let picture = view.picture,
+              let img = Cropper.render(screenImage: picture, screenSize: view.bounds.size, imageRect: view.turned?.rect, clip: clip,
                                        strokes: view.strokes, fillWhite: Settings.shared.fillWhite,
-                                       watermark: view.watermarkOn ? view.watermark : nil)
-        else { close(); return }
-        finishCopy(img, scale: view.scale, title: view.shape.title,
-                   region: CaptureRegion(displayID: view.displayID, path: clip, shape: view.shape))
+                                       watermark: view.watermarkOn ? view.watermark : nil) else { return nil }
+        return (img, CaptureRegion(displayID: view.displayID, path: view.regionPath ?? clip, shape: view.shape))
+    }
+
+    /// 완료: 클립보드는 그대로 두고 PNG 파일로 저장한다(테스트에서는 폴더를 바꾼다)
+    var saveFolder = ScreenRecorder.folder
+    /// 저장이 끝난 뒤 불린다. 실패해서 클립보드에 대신 올렸으면 nil.
+    var onSaved: ((URL?) -> Void)?
+
+    func save(from view: OverlayView) {
+        guard view.image != nil else { pendingCopy = { [weak self, weak view] in if let view { self?.save(from: view) } }; return }
+        guard let (img, region) = render(view) else { close(); return }
+        let scale = view.scale, folder = saveFolder, pb = pasteboard, done = onSaved
+        history?.add(img, scale: scale, title: view.shape.title, region: region)
+        let screen = view.window?.screen
+        // 다시 캡처(⌥6)는 복사 알림을 끄지만, 저장은 합치기 창이 열리지 않으니 알려 준다
+        let toast = showsToast || onCopied != nil
+        // 처음 저장할 때 macOS 가 바탕화면 접근을 물어볼 수 있다. 그 창이 막에 가리지 않게 먼저 닫고, 답을 기다리는 동안 앱이 멈추지 않게 따로 쓴다.
+        close()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try CaptureFile.save(img, pointScale: scale, in: folder) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let url):
+                    if toast {
+                        NSSound(named: "Pop")?.play()
+                        CopyToast.show(title: "바탕화면에 저장했습니다", detail: url.lastPathComponent, on: screen)
+                    }
+                    done?(url)
+                case .failure:
+                    // 찍은 것을 잃지 않게 클립보드에라도 올린다
+                    ClipboardWriter.write(img, pointScale: scale, to: pb)
+                    if toast {
+                        CopyToast.show(title: "저장하지 못해 클립보드에 복사했습니다", detail: "시스템 설정 → 파일 및 폴더에서 바탕화면 접근을 확인해 주세요",
+                                       on: screen, duration: 4, symbol: "exclamationmark.triangle")
+                    }
+                    done?(nil)
+                }
+            }
+        }
     }
 
     func copyFullScreen(from view: OverlayView) {
@@ -286,7 +328,35 @@ final class OverlayView: NSView {
     /// 지금 떠 있는 이름표
     private(set) var tipText: String?
     /// 되돌리기용 강조 목록 스냅샷 (추가·이동·삭제 직전 상태)
-    private var undoStack: [[Stroke]] = []
+    private var undoStack: [Edit] = []
+    private struct Edit { var strokes: [Stroke], selection: CGPath?, turned: Turned?, cropBase: CGPath? }
+    /// 돌린 그림. 그린 것까지 합쳐 화면 가운데쯤(rect)에 놓는다. 화면보다 길어지면 보이는 크기만 줄고 픽셀은 그대로다.
+    struct Turned {
+        var image: CGImage
+        var rect: CGRect
+        /// 처음 화면 자리 → 지금 자리
+        var map: CGAffineTransform
+        /// 그림에 합쳐진 번호 중 가장 큰 것. 다음 번호가 이어지게.
+        var lastNumber: Int
+    }
+    private(set) var turned: Turned?
+    /// 지금 보고 자르는 그림과 그 자리
+    var picture: CGImage? { turned?.image ?? image }
+    private var pictureRect: CGRect { turned?.rect ?? bounds }
+    /// 잡은 영역을 돌리기 전 화면 좌표로
+    var regionPath: CGPath? {
+        guard let selection, let turned else { return selection }
+        var back = turned.map.inverted()
+        return selection.copy(using: &back)
+    }
+    /// 자르는 중인 틀. limit 밖으로는 못 나간다.
+    struct Crop { var rect: CGRect, limit: CGRect, base: CGPath, opened: CGRect }
+    private(set) var crop: Crop?
+    /// 자르기 전 모양. 다시 자르기를 열면 여기까지 되넓힐 수 있다.
+    private var cropBase: CGPath?
+    /// 끌고 있는 자리: x·y 가 -1/0/1 이면 왼쪽·가운데·오른쪽(아래·위), 둘 다 0 이면 틀 옮기기
+    private var cropDrag: (x: Int, y: Int, from: CGPoint, rect: CGRect)?
+    private(set) var actionRects: [(rect: CGRect, action: CaptureAction)] = []
     /// 손 도구로 고른 강조
     private(set) var selectedIndex: Int?
     /// 지우개 아래에 있어 누르면 지워질 강조
@@ -308,6 +378,17 @@ final class OverlayView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() {
         let c: NSCursor
+        if let crop {
+            addCursorRect(bounds, cursor: .arrow)
+            addCursorRect(crop.rect, cursor: .openHand)
+            for x in -1...1 {
+                for y in -1...1 where x != 0 || y != 0 {
+                    let p = Self.cropPoint(crop.rect, x, y), w = x == 0 ? max(crop.rect.width - 24, 0) : 20, h = y == 0 ? max(crop.rect.height - 24, 0) : 20
+                    addCursorRect(CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), cursor: x == 0 ? .resizeUpDown : y == 0 ? .resizeLeftRight : .crosshair)
+                }
+            }
+            return
+        }
         if selection == nil { c = .crosshair }
         else if tool == .text { c = .iBeam }
         else if tool == .move { c = moveBase != nil ? .closedHand : .openHand }
@@ -404,8 +485,148 @@ final class OverlayView: NSView {
         needsDisplay = true
     }
 
+    // MARK: 회전·자르기
+
+    private func perform(_ action: CaptureAction) {
+        if linkStart != nil { cancelLink() }
+        lastUpWasTap = false
+        switch action {
+        case .rotate: rotate()
+        case .crop: crop == nil ? beginCrop() : applyCrop()
+        case .discard: controller?.close()
+        case .done: controller?.save(from: self)
+        }
+    }
+
+    /// 잡은 영역을 왼쪽으로 90° 돌린다. 그린 것도 그림에 합쳐져 함께 돌고, ⌘Z 로 되돌리면 따로 떨어진다.
+    private func rotate() {
+        commitText()
+        applyCrop()
+        guard phase == .annotating, let picture, let sel = selection else { return }
+        let box = turned.map { Cropper.box(of: sel, image: picture, in: $0.rect) } ?? Cropper.box(of: sel, in: bounds.size)
+        guard let flat = Cropper.render(screenImage: picture, screenSize: bounds.size, imageRect: turned?.rect, clip: CGPath(rect: box, transform: nil),
+                                        strokes: strokes, fillWhite: false),
+              let made = Cropper.rotatedLeft(flat) else { return }
+        // 위쪽 막대를 가리지 않는 자리에, 넘치면 줄여서 놓는다
+        let room = CGRect(x: 20, y: 20, width: max(bounds.width - 40, 1), height: max(bounds.height - 170, 1))
+        let w = CGFloat(made.width) / scale, h = CGFloat(made.height) / scale, zoom = min(1, room.width / w, room.height / h)
+        let r = CGRect(x: min(max(box.midX - w * zoom / 2, room.minX), room.maxX - w * zoom).rounded(),
+                       y: min(max(box.midY - h * zoom / 2, room.minY), room.maxY - h * zoom).rounded(), width: w * zoom, height: h * zoom)
+        var turn = CGAffineTransform(a: 0, b: r.height / box.width, c: -r.width / box.height, d: 0,
+                                     tx: r.maxX + box.minY * r.width / box.height, ty: r.minY - box.minX * r.height / box.width)
+        pushUndo()
+        turned = Turned(image: made, rect: r, map: (turned?.map ?? .identity).concatenating(turn), lastNumber: nextNumber - 1)
+        selection = sel.copy(using: &turn)
+        cropBase = nil
+        strokes = []
+        selectedIndex = nil
+        eraseIndex = nil
+        window?.invalidateCursorRects(for: self)
+        needsDisplay = true
+    }
+
+    private var nextNumber: Int { max(Annotations.nextNumber(in: strokes), (turned?.lastNumber ?? 0) + 1) }
+
+    private func beginCrop() {
+        commitText()
+        guard phase == .annotating, let sel = selection else { return }
+        let base = cropBase ?? sel, r = sel.boundingBoxOfPath.intersection(pictureRect)
+        guard !r.isNull else { return }
+        // 처음 캡처한 영역 밖으로는 넓히지 못한다. 넓어지면 자르기가 아니라 다시 캡처하는 것처럼 보인다.
+        crop = Crop(rect: r, limit: base.boundingBoxOfPath.intersection(pictureRect), base: base, opened: r)
+        selectedIndex = nil
+        eraseIndex = nil
+        linkHover = nil
+        window?.invalidateCursorRects(for: self)
+        needsDisplay = true
+    }
+
+    private var cropsShape: Bool { shape == .ellipse || shape == .freeform }
+
+    private func path(of c: Crop) -> CGPath {
+        let r = CGPath(rect: c.rect, transform: nil)
+        return cropsShape ? c.base.intersection(r, using: .winding) : r
+    }
+
+    /// 자르는 중이면 틀대로 확정한다. 바꾼 게 없거나 남는 그림이 없으면 그대로 닫는다.
+    func applyCrop() {
+        guard let c = crop else { return }
+        let cut = path(of: c), box = cut.boundingBoxOfPath
+        if c.rect != c.opened, !cut.isEmpty, box.width >= 2, box.height >= 2 {
+            pushUndo()
+            selection = cut
+            cropBase = c.base
+        }
+        cancelCrop()
+    }
+
+    private func cancelCrop() {
+        crop = nil
+        cropDrag = nil
+        window?.invalidateCursorRects(for: self)
+        needsDisplay = true
+    }
+
+    /// 틀의 모서리나 변 가운데 자리
+    private static func cropPoint(_ r: CGRect, _ x: Int, _ y: Int) -> CGPoint {
+        CGPoint(x: r.midX + CGFloat(x) * r.width / 2, y: r.midY + CGFloat(y) * r.height / 2)
+    }
+
+    /// p 를 누르면 끌릴 자리. 틀 바깥이면 nil.
+    private func cropGrip(at p: CGPoint, _ r: CGRect) -> (Int, Int)? {
+        let near: CGFloat = 10
+        guard r.insetBy(dx: -near, dy: -near).contains(p) else { return nil }
+        func side(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> Int {
+            let a = abs(v - lo), b = abs(v - hi)
+            return min(a, b) > near ? 0 : a < b ? -1 : 1
+        }
+        return (side(p.x, r.minX, r.maxX), side(p.y, r.minY, r.maxY))
+    }
+
+    private func dragCrop(to p: CGPoint) {
+        guard var c = crop, let d = cropDrag else { return }
+        let dx = p.x - d.from.x, dy = p.y - d.from.y, lim = c.limit, least: CGFloat = 10
+        var (x0, x1, y0, y1) = (d.rect.minX, d.rect.maxX, d.rect.minY, d.rect.maxY)
+        if d.x == 0, d.y == 0 {
+            c.rect = d.rect.offsetBy(dx: min(max(dx, lim.minX - x0), lim.maxX - x1), dy: min(max(dy, lim.minY - y0), lim.maxY - y1))
+        } else {
+            if d.x < 0 { x0 = max(min(x0 + dx, x1 - least), lim.minX) }
+            if d.x > 0 { x1 = min(max(x1 + dx, x0 + least), lim.maxX) }
+            if d.y < 0 { y0 = max(min(y0 + dy, y1 - least), lim.minY) }
+            if d.y > 0 { y1 = min(max(y1 + dy, y0 + least), lim.maxY) }
+            c.rect = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        }
+        crop = c
+        needsDisplay = true
+    }
+
+    private func drawCrop(_ ctx: CGContext, _ r: CGRect) {
+        ctx.saveGState()
+        ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.45))
+        ctx.setLineWidth(1)
+        for i in 1...2 {
+            let t = CGFloat(i) / 3
+            ctx.move(to: CGPoint(x: r.minX + r.width * t, y: r.minY)); ctx.addLine(to: CGPoint(x: r.minX + r.width * t, y: r.maxY))
+            ctx.move(to: CGPoint(x: r.minX, y: r.minY + r.height * t)); ctx.addLine(to: CGPoint(x: r.maxX, y: r.minY + r.height * t))
+        }
+        ctx.strokePath()
+        strokeOutline(ctx, CGPath(rect: r, transform: nil))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.setStrokeColor(CGColor(red: 0.2, green: 0.6, blue: 1, alpha: 1))
+        ctx.setLineWidth(2)
+        for x in -1...1 {
+            for y in -1...1 where x != 0 || y != 0 {
+                let p = Self.cropPoint(r, x, y), dot = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
+                ctx.fillEllipse(in: dot)
+                ctx.strokeEllipse(in: dot)
+            }
+        }
+        ctx.restoreGState()
+    }
+
     func setTool(_ t: AnnotationTool) {
         commitText()
+        applyCrop()
         tool = t
         linkStart = nil
         linkHover = nil
@@ -434,7 +655,7 @@ final class OverlayView: NSView {
         case .selecting:
             return shape.shape.path(start: start, current: current, points: points, constrained: constrained)
         case .annotating, .stroking:
-            return selection
+            return crop.map(path(of:)) ?? selection
         case .idle:
             return hoverWindow.map { CGPath(rect: $0, transform: nil) }
         }
@@ -481,9 +702,12 @@ final class OverlayView: NSView {
 
     /// 화면에서 그 자리를 읽어 뭉개거나 흐린 것
     private func cover(_ tool: AnnotationTool, _ a: CGPoint, _ b: CGPoint) -> Stroke? {
-        guard let image else { return nil }
-        return tool == .blur ? Annotations.blur(a, b, screenImage: image, screenSize: bounds.size, radius: blurRadius)
-            : Annotations.mosaic(a, b, screenImage: image, screenSize: bounds.size, block: mosaicBlock)
+        guard let picture else { return nil }
+        let o = pictureRect.origin, size = pictureRect.size
+        let p = CGPoint(x: a.x - o.x, y: a.y - o.y), q = CGPoint(x: b.x - o.x, y: b.y - o.y)
+        let made = tool == .blur ? Annotations.blur(p, q, screenImage: picture, screenSize: size, radius: blurRadius)
+            : Annotations.mosaic(p, q, screenImage: picture, screenSize: size, block: mosaicBlock)
+        return turned == nil ? made : made?.moved(by: CGVector(dx: o.x, dy: o.y))
     }
 
     /// 손 도구로 잡힌 강조. 눈에 보이는 순서대로 맨 위 것을 고른다.
@@ -493,7 +717,7 @@ final class OverlayView: NSView {
 
     /// 지금 강조 목록을 되돌리기용으로 저장
     private func pushUndo(_ snapshot: [Stroke]? = nil) {
-        undoStack.append(snapshot ?? strokes)
+        undoStack.append(Edit(strokes: snapshot ?? strokes, selection: selection, turned: turned, cropBase: cropBase))
         if undoStack.count > 200 { undoStack.removeFirst() }
     }
 
@@ -501,8 +725,8 @@ final class OverlayView: NSView {
     private func move(_ base: Stroke, by d: CGVector) -> Stroke {
         guard base.tool.covers else { return base.moved(by: d) }
         var dx = d.dx, dy = d.dy
-        dx = min(max(dx, -base.rect.minX), bounds.width - base.rect.maxX)
-        dy = min(max(dy, -base.rect.minY), bounds.height - base.rect.maxY)
+        dx = min(max(dx, pictureRect.minX - base.rect.minX), pictureRect.maxX - base.rect.maxX)
+        dy = min(max(dy, pictureRect.minY - base.rect.minY), pictureRect.maxY - base.rect.maxY)
         let r = base.rect.offsetBy(dx: dx, dy: dy)
         guard var made = cover(base.tool, r.origin, CGPoint(x: r.maxX, y: r.maxY)) else { return base.moved(by: CGVector(dx: dx, dy: dy)) }
         made.id = base.id
@@ -517,8 +741,20 @@ final class OverlayView: NSView {
             ctx.draw(image, in: bounds)
             // 전체를 어둡게 한 뒤 선택 영역 안만 원본으로 다시 그린다.
             // 자르기(Cropper)와 같은 nonzero 규칙이라 선이 교차해도 구멍이 생기지 않고 결과와 똑같이 보인다.
-            ctx.setFillColor(CGColor(gray: 0, alpha: 0.45))
+            // 돌린 그림은 원래 자리에서 벗어나므로 뒤의 화면과 헷갈리지 않게 더 어둡게 한다
+            ctx.setFillColor(CGColor(gray: 0, alpha: turned == nil && crop == nil ? 0.45 : 0.75))
             ctx.fill(bounds)
+            if let crop, let picture {
+                // 캡처한 그림에서 잘려 나갈 부분: 바깥 화면보다 밝게 남겨 그림 안에서 자르는 것이 보이게 한다
+                ctx.saveGState()
+                ctx.addPath(crop.base)
+                ctx.clip()
+                ctx.draw(picture, in: pictureRect)
+                Annotations.draw(strokes, in: ctx)
+                ctx.setFillColor(CGColor(gray: 0, alpha: 0.45))
+                ctx.fill(bounds)
+                ctx.restoreGState()
+            }
         } else {
             // 아직 화면을 찍는 중(0.1초 남짓): 실제 화면 위에 막만 깔고 선택 영역은 뚫어 둔다
             ctx.clear(bounds)
@@ -527,11 +763,12 @@ final class OverlayView: NSView {
             if let p = livePath { ctx.addPath(p) }
             ctx.fillPath(using: .evenOdd)
         }
-        if let p = livePath, let image {
+        if let p = livePath, let picture {
             ctx.saveGState()
             ctx.addPath(p)
             ctx.clip()
-            ctx.draw(image, in: bounds)
+            ctx.interpolationQuality = .high
+            ctx.draw(picture, in: pictureRect)
             ctx.restoreGState()
         }
 
@@ -563,17 +800,18 @@ final class OverlayView: NSView {
 
         // 강조는 선택 영역 안에만 보이게 (결과 이미지와 같은 함수로 그린다)
         let all = strokes + [pendingStroke].compactMap { $0 }
-        if let sel = selection, !all.isEmpty {
+        let shown = selection == nil ? nil : livePath
+        if let sel = shown, !all.isEmpty {
             ctx.saveGState()
             ctx.addPath(sel)
             ctx.clip()
             Annotations.draw(all, in: ctx)
             ctx.restoreGState()
         }
-        if watermarkOn, let sel = selection {
+        if watermarkOn, let sel = shown {
             watermark.draw(in: ctx, area: Cropper.box(of: sel, in: bounds.size), shape: sel, scale: scale)
         }
-        drawAnchors(ctx)
+        if let crop { drawCrop(ctx, crop.rect) } else { drawAnchors(ctx) }
         if let i = tool == .move ? selectedIndex : eraseIndex, strokes.indices.contains(i) {
             let r = strokes[i].bounds.insetBy(dx: -5, dy: -5)
             ctx.saveGState()
@@ -654,7 +892,9 @@ final class OverlayView: NSView {
                 text = "\(shape.title) · 드래그로 영역 지정   1 전체 복사 · 2~4·7 모양 변경 · ⇧ 비율 고정 · Space 누른 채 놓기=바로 복사 · ESC 취소"
             }
         case .annotating, .stroking:
-            if textBox != nil {
+            if crop != nil {
+                text = "자르기 · 모서리나 변을 끌기 · 안쪽을 끌면 틀 옮기기 · Enter 자르기 · 더블클릭 잘라서 복사 · ESC 자르기 취소"
+            } else if textBox != nil {
                 text = "글자 입력 중 · ⇧Enter 줄바꿈 · Enter 확정 · 아래 막대에서 글꼴·굵기·크기·색 · ESC 입력 취소"
             } else if linkStart != nil {
                 text = "\(tool.title) · 이을 곳을 클릭 · ⇧ 45° 맞춤 · ESC/우클릭 취소"
@@ -667,7 +907,7 @@ final class OverlayView: NSView {
             } else {
                 text = (note.map { "\($0)   " } ?? "")
                     + [tool.title, tool.hint, tool.usesPattern && showsPattern ? "F \(linePattern.title)" : nil,
-                       moveHint, eraseHint, toolsHint, "1~4 색", "Enter/더블클릭 복사",
+                       moveHint, eraseHint, toolsHint, "1~4 색", "Enter/더블클릭 복사 · ⌘S 저장",
                        "⌘Z 되돌리기 · ESC 취소"].compactMap { $0 }.joined(separator: " · ")
             }
         }
@@ -691,6 +931,7 @@ final class OverlayView: NSView {
         textStyleRects = []
         subBarRect = nil
         pickRects = []
+        actionRects = []
         if phase == .annotating || phase == .stroking { drawPalette(below: box) }
         drawTip()
     }
@@ -700,7 +941,7 @@ final class OverlayView: NSView {
         let presets = palette
         let d = ToolbarLayout.color
         let layout = ToolbarLayout(toolCount: tools.count, showsPattern: showsPattern, colorCount: presets.count,
-                                   showsWatermark: watermark.active)
+                                   showsWatermark: watermark.active, showsActions: true)
         let bg = NSRect(x: (bounds.width - layout.width) / 2, y: box.minY - ToolbarLayout.height - 10,
                         width: layout.width, height: ToolbarLayout.height)
         NSColor(white: 0, alpha: 0.7).setFill()
@@ -708,7 +949,7 @@ final class OverlayView: NSView {
 
         for (i, t) in tools.enumerated() {
             let r = NSRect(x: bg.minX + layout.toolX(i), y: bg.minY + 5, width: ToolbarLayout.tool.width, height: ToolbarLayout.tool.height)
-            if t == tool.slot {
+            if t == tool.slot, crop == nil {
                 NSColor(white: 1, alpha: 0.28).setFill()
                 NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
             }
@@ -753,7 +994,26 @@ final class OverlayView: NSView {
             watermarkRect = r
         }
 
-        if let style = activeTextStyle { drawTextBar(below: bg, style: style) } else { drawPicks(below: bg) }
+        for a in CaptureAction.allCases {
+            let r = NSRect(x: bg.minX + layout.actionX(a), y: bg.minY + 5, width: a == .done ? ToolbarLayout.done : ToolbarLayout.tool.width,
+                           height: ToolbarLayout.tool.height)
+            if let symbol = a.symbol {
+                if a == .crop, crop != nil {
+                    NSColor(white: 1, alpha: 0.28).setFill()
+                    NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+                }
+                Annotations.symbol(symbol, size: 14, weight: .semibold, color: .white, center: CGPoint(x: r.midX, y: r.midY + 1))
+                if a != .discard { drawKey(a.keyLabel, in: r) }
+            } else {
+                NSColor(srgbRed: 0.07, green: 0.53, blue: 0.36, alpha: 1).setFill()
+                NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
+                let label = NSAttributedString(string: "완료", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.white])
+                label.draw(at: NSPoint(x: r.midX - label.size().width / 2, y: r.midY - label.size().height / 2))
+            }
+            actionRects.append((r, a))
+        }
+
+        if crop != nil {} else if let style = activeTextStyle { drawTextBar(below: bg, style: style) } else { drawPicks(below: bg) }
 
         let current = Settings.hex(from: NSColor(cgColor: strokeColor) ?? .red)
         for (i, hex) in presets.enumerated() {
@@ -975,6 +1235,9 @@ final class OverlayView: NSView {
         if let r = patternRect, r.contains(p) { return (named("선 종류", "F"), r) }
         if let r = watermarkRect, r.contains(p) { return (named(watermarkOn ? "워터마크 빼기" : "워터마크 넣기", "U"), r) }
         if let i = paletteRects.firstIndex(where: { $0.rect.contains(p) }) { return (named("색", "\(i + 1)"), paletteRects[i].rect) }
+        if let a = actionRects.first(where: { $0.rect.contains(p) }) {
+            return (named(a.action == .crop && crop != nil ? "자르기 적용" : a.action.title, a.action.keyLabel), a.rect)
+        }
         guard let hit = pickRects.first(where: { $0.rect.contains(p) }) else { return nil }
         switch hit.pick {
         case .shape(let t): return (named(t.title, t.keyLabel), hit.rect)
@@ -1008,6 +1271,8 @@ final class OverlayView: NSView {
     /// 테스트용: 막대에서 도구 아이콘 위치(마지막으로 그린 기준)
     func toolRect(_ t: AnnotationTool) -> CGRect? { toolRects.first { $0.tool == t }?.rect }
 
+    func actionRect(_ a: CaptureAction) -> CGRect? { actionRects.first { $0.action == a }?.rect }
+
     /// 테스트용: 입력 칸에 글자를 넣은 것처럼
     func typeForTesting(_ s: String) { textBox?.string = s; textBox?.onChange() }
 
@@ -1018,6 +1283,10 @@ final class OverlayView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         switch phase {
         case .annotating:
+            if let hit = actionRects.first(where: { $0.rect.contains(p) }) {
+                perform(hit.action)
+                return
+            }
             if let hit = paletteRects.first(where: { $0.rect.contains(p) }) {
                 setStrokeColor(hex: hit.hex)
                 return
@@ -1038,6 +1307,16 @@ final class OverlayView: NSView {
             }
             if watermarkRect?.contains(p) == true {
                 toggleWatermark()
+                return
+            }
+            if let crop {
+                // 자르는 중에도 더블클릭 = 복사. 틀은 복사하면서 확정된다. 틀을 끈 직후의 클릭은 치지 않는다.
+                if event.clickCount >= 2 && lastUpWasTap {
+                    controller?.copy(from: self)
+                    return
+                }
+                lastUpWasTap = true
+                if let g = cropGrip(at: p, crop.rect) { cropDrag = (g.0, g.1, p, crop.rect) }
                 return
             }
             // 더블클릭 = 복사. 강조선을 그린 뒤에도 동작한다.
@@ -1078,7 +1357,7 @@ final class OverlayView: NSView {
                 pushUndo()
                 let size = Settings.shared[markSize: tool]
                 strokes.append(tool == .stamp ? Annotations.stamp(Settings.shared.stampKind, at: p, color: strokeColor, size: size)
-                    : Annotations.number(Annotations.nextNumber(in: strokes), at: p, color: strokeColor, size: size))
+                    : Annotations.number(nextNumber, at: p, color: strokeColor, size: size))
                 selectedIndex = nil
                 lastUpWasTap = false
                 needsDisplay = true
@@ -1118,7 +1397,7 @@ final class OverlayView: NSView {
 
     /// 어떤 도구를 쓰는 중이든 그린 것을 우클릭하면 그것만 지운다.
     override func rightMouseDown(with event: NSEvent) {
-        guard phase == .annotating else { return }
+        guard phase == .annotating, crop == nil else { return }
         commitText()
         if linkStart != nil { cancelLink(); return }
         eraseStroke(at: convert(event.locationInWindow, from: nil))
@@ -1132,6 +1411,8 @@ final class OverlayView: NSView {
             current = p
             constrained = shiftConstrains(event)
             if let last = points.last, hypot(p.x - last.x, p.y - last.y) > 2 { points.append(p) }
+        case .annotating where cropDrag != nil:
+            dragCrop(to: p)
         case .stroking where tool == .move:
             guard let base = moveBase, let i = selectedIndex, strokes.indices.contains(i) else { return }
             if !movePushed { pushUndo(); movePushed = true }
@@ -1172,6 +1453,10 @@ final class OverlayView: NSView {
                 window?.invalidateCursorRects(for: self)
                 if spaceHeld { controller?.copy(from: self); return }
             }
+        case .annotating where cropDrag != nil:
+            lastUpWasTap = crop?.rect == cropDrag?.rect
+            cropDrag = nil
+            window?.invalidateCursorRects(for: self)
         case .stroking where tool == .move:
             moveBase = nil
             phase = .annotating
@@ -1219,11 +1504,13 @@ final class OverlayView: NSView {
         switch event.keyCode {
         case 53: // ESC
             if textBox != nil { cancelText(); return }
+            if crop != nil { cancelCrop(); return }
             if linkStart != nil { cancelLink(); return }
             controller?.close()
             return
         case 36, 76: // Enter
             if textBox != nil { commitText(); return }
+            if crop != nil { applyCrop(); return }
             if selection != nil { controller?.copy(from: self) }
             return
         case 49: // Space
@@ -1245,7 +1532,12 @@ final class OverlayView: NSView {
             undo()
             return
         }
-        if cmd { return }
+        if cmd {
+            if event.keyCode == UInt16(kVK_ANSI_S) { saveByKey() }
+            return
+        }
+        if phase == .annotating, event.keyCode == UInt16(kVK_ANSI_L) { perform(.rotate); return }
+        if phase == .annotating, event.keyCode == UInt16(kVK_ANSI_K) { perform(.crop); return }
         if phase == .annotating, let t = AnnotationTool.from(keyCode: event.keyCode), tools.contains(t.slot) {
             setTool(t)
             return
@@ -1281,6 +1573,10 @@ final class OverlayView: NSView {
     /// ⌘ 조합은 AppKit 이 keyDown 전에 여기로 먼저 보낸다. 메뉴가 없는 앱이라 여기서 직접 받아야 확실하다.
     /// 글자 입력 중에는 ⌘Z·⌘V 등을 입력 칸이 쓰도록 넘긴다.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.contains(.command), event.keyCode == UInt16(kVK_ANSI_S) {
+            saveByKey()   // 글자를 쓰던 중이면 쓴 것까지 넣어 저장한다
+            return true
+        }
         if textBox != nil { return super.performKeyEquivalent(with: event) }
         if event.type == .keyDown, event.modifierFlags.contains(.command), event.keyCode == UInt16(kVK_ANSI_Z) {
             undo()
@@ -1289,6 +1585,8 @@ final class OverlayView: NSView {
         return super.performKeyEquivalent(with: event)
     }
 
+    private func saveByKey() { if phase == .annotating { perform(.done) } }
+
     override func keyUp(with event: NSEvent) {
         if event.keyCode == 49 { spaceHeld = false }
     }
@@ -1296,16 +1594,21 @@ final class OverlayView: NSView {
     /// 강조가 있으면 마지막 것을, 없으면 영역 선택 자체를 취소한다.
     private func undo() {
         if textBox != nil { cancelText(); return }
+        if crop != nil { cancelCrop(); return }
         if linkStart != nil { cancelLink(); return }
         selectedIndex = nil
         eraseIndex = nil
         if let prev = undoStack.popLast() {
-            strokes = prev
+            strokes = prev.strokes
+            (selection, turned, cropBase) = (prev.selection, prev.turned, prev.cropBase)
+            window?.invalidateCursorRects(for: self)
             updateErase()
         } else if !strokes.isEmpty {
             strokes.removeLast()
         } else if selection != nil {
             selection = nil
+            turned = nil
+            cropBase = nil
             phase = .idle
             window?.invalidateCursorRects(for: self)
             updateHover()

@@ -25,10 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let icon = NSImage(systemSymbolName: "lasso", accessibilityDescription: "LassoCap")
-            ?? NSImage(systemSymbolName: "scissors", accessibilityDescription: "LassoCap")
-        icon?.isTemplate = true
-        statusItem.button?.image = icon
+        statusItem.button?.image = Logo.image(size: 18)
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -101,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         menu.addItem(settings)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "LassoCap 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "CapturePie 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
     @objc private func openReleaseNotes() { NSWorkspace.shared.open(Updater.releasesPage) }
@@ -494,9 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         stoppingRecord = true
         recordTimer?.invalidate()
         recordTimer = nil
-        let icon = NSImage(systemSymbolName: "lasso", accessibilityDescription: "LassoCap")
-        icon?.isTemplate = true
-        statusItem.button?.image = icon
+        statusItem.button?.image = Logo.image(size: 18)
         statusItem.button?.title = ""
         statusItem.length = NSStatusItem.squareLength
         Task { @MainActor in
@@ -521,7 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showPermissionAlert(_ error: Error) {
         let a = NSAlert()
         a.messageText = "화면을 캡처할 수 없습니다"
-        a.informativeText = "시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 기록에서 LassoCap 을 켠 뒤 앱을 다시 실행해 주세요.\n\n(\(error.localizedDescription))"
+        a.informativeText = "시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 기록에서 CapturePie 를 켠 뒤 앱을 다시 실행해 주세요.\n\n(\(error.localizedDescription))"
         a.addButton(withTitle: "설정 열기")
         a.addButton(withTitle: "닫기")
         NSApp.activate(ignoringOtherApps: true)

@@ -237,10 +237,10 @@ final class SettingsModel: ObservableObject {
     /// 지금 조합이 다른 앱의 무엇을 막는지. 막는 게 없으면 nil.
     var sideEffect: String? {
         if let c = currentCombo, c.keyCode == UInt32(kVK_ANSI_T), c.modifiers == UInt32(cmdKey) {
-            return "⌘T 는 브라우저의 새 탭 키이기도 합니다. 켜 둔 동안에는 LassoCap 이 먼저 받습니다."
+            return "⌘T 는 브라우저의 새 탭 키이기도 합니다. 켜 둔 동안에는 CapturePie 가 먼저 받습니다."
         }
         guard let c = currentCombo, Settings.defaultHotkeys.values.contains(where: { $0.keyCode == c.keyCode }) else { return nil }
-        if c.modifiers == UInt32(cmdKey) { return "\(c.display) 는 브라우저의 탭 이동 키이기도 합니다. 켜 둔 동안에는 LassoCap 이 먼저 받습니다." }
+        if c.modifiers == UInt32(cmdKey) { return "\(c.display) 는 브라우저의 탭 이동 키이기도 합니다. 켜 둔 동안에는 CapturePie 가 먼저 받습니다." }
         if c.modifiers == UInt32(shiftKey) { return "켜 둔 동안에는 다른 앱에서 이 키의 기호(! @ # 등)를 입력할 수 없습니다." }
         return nil
     }
@@ -458,8 +458,8 @@ final class SettingsModel: ObservableObject {
     func installUpdate() {
         guard let r = Updater.shared.available else { return }
         let a = NSAlert()
-        a.messageText = "LassoCap \(r.version) 으로 업데이트할까요?"
-        a.informativeText = "내려받아 지금 앱을 바꾼 뒤 다시 실행합니다. 업데이트 뒤 캡처가 안 되면 시스템 설정 → 화면 및 시스템 오디오 기록에서 LassoCap 을 껐다 켜 주세요."
+        a.messageText = "CapturePie \(r.version) 으로 업데이트할까요?"
+        a.informativeText = "내려받아 지금 앱을 바꾼 뒤 다시 실행합니다. 업데이트 뒤 캡처가 안 되면 시스템 설정 → 화면 및 시스템 오디오 기록에서 CapturePie 를 껐다 켜 주세요."
         a.addButton(withTitle: "업데이트")
         a.addButton(withTitle: "취소")
         guard a.runModal() == .alertFirstButtonReturn else { return }
@@ -523,7 +523,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         model = SettingsModel(register: register, unregister: unregister)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size),
                               styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = "LassoCap 설정"
+        window.title = "CapturePie 설정"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
