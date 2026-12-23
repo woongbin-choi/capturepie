@@ -332,13 +332,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let mouse = NSEvent.mouseLocation
                     let shot = shots.first(where: { $0.screen.frame.contains(mouse) }) ?? shots[0]
                     let scale = shot.screen.backingScaleFactor
-                    ClipboardWriter.write(shot.image, pointScale: scale)
+                    let image = Settings.shared.watermark.stamped(shot.image, scale: scale)
+                    ClipboardWriter.write(image, pointScale: scale)
                     let full = CGRect(origin: .zero, size: shot.screen.frame.size)
-                    CaptureHistory.shared.add(shot.image, scale: scale, title: kind.title,
+                    CaptureHistory.shared.add(image, scale: scale, title: kind.title,
                                               region: CaptureRegion(displayID: shot.screen.displayID,
                                                                     path: CGPath(rect: full, transform: nil), shape: .rectangle))
                     NSSound(named: "Pop")?.play()
-                    CopyToast.show(detail: OverlayController.detail(title: kind.title, image: shot.image, scale: scale),
+                    CopyToast.show(detail: OverlayController.detail(title: kind.title, image: image, scale: scale),
                                    on: shot.screen)
                     return
                 }

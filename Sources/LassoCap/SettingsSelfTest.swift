@@ -337,7 +337,7 @@ enum SettingsSelfTest {
         m.resetToolbar()
         // 도구별 설정: 옆 목록과 막대의 도구를 눌러 바꾸고, 선택지를 누른다
         let sideTop = 220.0 + 14 + 16
-        func sideY(_ t: AnnotationTool) -> CGFloat { sideTop + 30 * CGFloat(SettingsModel.styledTools.firstIndex(of: t)!) + 15 }
+        func sideY(_ t: AnnotationTool) -> CGFloat { sideTop + StyleTab.sideRow * (CGFloat(SettingsModel.styledTools.firstIndex(of: t)!) + 0.5) }
         click(100, sideY(.stamp))
         let bySide = m.styleTool == .stamp
         click(at(4).x, 130)
@@ -348,6 +348,10 @@ enum SettingsSelfTest {
         m.styleTool = nil; shot("settings-tool-result.png")
         (s[pattern: .box], s[weight: .box], s.fillStyle) = (.dash, .bold, .half)
         m.styleTool = .box; shot("settings-tool-box-dash.png")
+        failures += WatermarkSelfTest.settings(m, click: click, sideY: sideTop + StyleTab.sideRow * 12.5, shot: shot) {
+            _ = w.performKeyEquivalent(with: key(kVK_ANSI_A, [.command], "ㅁ"))
+            return (w.firstResponder as? NSTextView)?.selectedRange().length ?? -1
+        }
         m.tab = .permission; shot("settings-permission.png")
         m.tab = .about; shot("settings-about.png")
         // MARK: 색 고르는 창 자리

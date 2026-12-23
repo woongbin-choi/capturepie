@@ -97,13 +97,16 @@ enum ScreenGrabber {
 }
 
 enum Cropper {
+    /// clip 을 잘랐을 때 결과 이미지가 차지하는 자리
+    static func box(of clip: CGPath, in screenSize: CGSize) -> CGRect {
+        clip.boundingBoxOfPath.intersection(CGRect(origin: .zero, size: screenSize)).integral
+    }
+
     /// 화면 이미지에서 clip 모양만 잘라 강조선을 합성한다. 좌표는 화면 point(좌하단 원점).
     static func render(screenImage: CGImage, screenSize: CGSize, clip: CGPath,
-                       strokes: [Stroke], fillWhite: Bool) -> CGImage? {
+                       strokes: [Stroke], fillWhite: Bool, watermark: Watermark? = nil) -> CGImage? {
         let scale = CGFloat(screenImage.width) / screenSize.width
-        let bbox = clip.boundingBoxOfPath
-            .intersection(CGRect(origin: .zero, size: screenSize))
-            .integral
+        let bbox = box(of: clip, in: screenSize)
         guard !bbox.isNull, bbox.width >= 1, bbox.height >= 1 else { return nil }
         let w = Int((bbox.width * scale).rounded())
         let h = Int((bbox.height * scale).rounded())
@@ -122,6 +125,7 @@ enum Cropper {
         ctx.clip()
         ctx.draw(screenImage, in: CGRect(origin: .zero, size: screenSize))
         Annotations.draw(strokes, in: ctx)
+        watermark?.draw(in: ctx, area: bbox, shape: clip, scale: scale)
         return ctx.makeImage()
     }
 }

@@ -460,6 +460,47 @@ final class Settings {
         return String(format: "%02X%02X%02X", r, g, b)
     }
 
+    // MARK: 워터마크
+
+    /// 저장된 로고와 그것을 푼 그림(그릴 때마다 다시 풀지 않게)
+    private var logoCache: (data: Data, image: CGImage)?
+
+    /// 로고 그림(PNG). 원본 파일이 아니라 줄인 사본을 넣어 둔다.
+    var watermarkLogo: Data? {
+        get { d.data(forKey: "watermark.logo") }
+        set { d.set(newValue, forKey: "watermark.logo") }
+    }
+
+    /// 로고는 watermarkLogo 로 바꾼다. 여기에 넣은 logo 는 저장하지 않는다.
+    var watermark: Watermark {
+        get {
+            var w = Watermark()
+            w.auto = d.bool(forKey: "watermark.auto")
+            w.kind = choice("watermark.kind") ?? w.kind
+            w.text = d.string(forKey: "watermark.text") ?? w.text
+            w.spot = choice("watermark.spot") ?? w.spot
+            w.size = clamped("watermark.size", Watermark.sizeRange, or: w.size)
+            w.opacity = clamped("watermark.opacity", Watermark.opacityRange, or: w.opacity)
+            w.gap = clamped("watermark.gap", Watermark.gapRange, or: w.gap)
+            w.colorHex = d.string(forKey: "watermark.color") ?? w.colorHex
+            if let data = watermarkLogo {
+                if logoCache?.data != data { logoCache = NSBitmapImageRep(data: data)?.cgImage.map { (data, $0) } }
+                w.logo = logoCache?.image
+            }
+            return w
+        }
+        set {
+            d.set(newValue.auto, forKey: "watermark.auto")
+            d.set(newValue.kind.rawValue, forKey: "watermark.kind")
+            d.set(newValue.text, forKey: "watermark.text")
+            d.set(newValue.spot.rawValue, forKey: "watermark.spot")
+            d.set(newValue.size, forKey: "watermark.size")
+            d.set(newValue.opacity, forKey: "watermark.opacity")
+            d.set(newValue.gap, forKey: "watermark.gap")
+            d.set(newValue.colorHex, forKey: "watermark.color")
+        }
+    }
+
     /// 모양 바깥(사각 bounding box 안)을 흰색으로 채울지. 끄면 투명 PNG.
     var fillWhite: Bool {
         get { d.object(forKey: "fillWhite") == nil ? true : d.bool(forKey: "fillWhite") }

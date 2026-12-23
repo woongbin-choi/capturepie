@@ -56,7 +56,11 @@ final class SettingsModel: ObservableObject {
     @Published var fillWhite = true { didSet { if !loading { store.fillWhite = fillWhite } } }
     @Published var arrowStyle: ArrowStyle = .filled { didSet { if !loading { store.arrowStyle = arrowStyle } } }
     /// 스타일 탭에서 설정을 보고 있는 도구(툴바 칸 기준). nil 이면 결과 이미지.
-    @Published var styleTool: AnnotationTool? = .box
+    @Published var styleTool: AnnotationTool? = .box { didSet { styleWatermark = false } }
+    /// 스타일 탭에서 워터마크를 열었는지. 연 동안 styleTool 은 쓰지 않는다.
+    @Published var styleWatermark = false
+    /// 고른 파일을 로고로 읽지 못했는지
+    @Published private(set) var logoRefused = false
     @Published var mosaicBlock = 10.0 { didSet { if !loading { store.mosaicBlock = mosaicBlock } } }
 
     @Published private(set) var screenAllowed = false
@@ -303,9 +307,29 @@ final class SettingsModel: ObservableObject {
         Binding(get: { self.store[keyPath: key] }, set: { self.objectWillChange.send(); self.store[keyPath: key] = $0 })
     }
 
+    // MARK: 워터마크
+
+    func setLogo(from url: URL) {
+        let data = Watermark.logoData(from: url)
+        logoRefused = data == nil
+        guard let data else { return }
+        store.watermarkLogo = data
+        objectWillChange.send()
+    }
+
+    func pickLogo() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.image, .pdf]
+        p.message = "워터마크로 쓸 그림을 고르세요. 배경이 투명한 PNG 가 좋습니다."
+        p.prompt = "고르기"
+        guard p.runModal() == .OK, let url = p.url else { return }
+        setLogo(from: url)
+    }
+
     // MARK: 캡처 툴바 구성
 
-    var toolbarLayout: ToolbarLayout { ToolbarLayout(toolCount: toolbarTools.count, showsPattern: toolbarPattern, colorCount: palette.count) }
+    var toolbarLayout: ToolbarLayout { ToolbarLayout(toolCount: toolbarTools.count, showsPattern: toolbarPattern, colorCount: palette.count,
+                                                        showsWatermark: store.watermark.active) }
     var isDefaultToolbar: Bool { toolbarTools == AnnotationTool.slots && toolbarPattern }
     /// 툴바에서 뺀 것들. 순서는 늘 처음 구성 순서.
     var toolbarRemoved: [ToolbarItem] { ToolbarItem.all.filter { !inToolbar($0) } }
@@ -452,8 +476,23 @@ struct KeyCatcher: NSViewRepresentable {
         override var acceptsFirstResponder: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            guard let model, model.recording, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
+            guard let model, model.recording, event.type == .keyDown else { return edit(event) || super.performKeyEquivalent(with: event) }
             model.pressed(event)
+            return true
+        }
+        /// 메뉴가 없는 앱이라 글자 칸의 ⌘V 같은 편집 단축키를 여기서 넘겨준다.
+        private func edit(_ event: NSEvent) -> Bool {
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard event.type == .keyDown, flags.contains(.command), flags.isSubset(of: [.command, .shift]),
+                  let field = window?.firstResponder as? NSTextView else { return false }
+            switch Int(event.keyCode) {
+            case kVK_ANSI_A: field.selectAll(nil)
+            case kVK_ANSI_C: field.copy(nil)
+            case kVK_ANSI_X: field.cut(nil)
+            case kVK_ANSI_V: field.pasteAsPlainText(nil)
+            case kVK_ANSI_Z: flags.contains(.shift) ? field.undoManager?.redo() : field.undoManager?.undo()
+            default: return false
+            }
             return true
         }
         override func keyDown(with event: NSEvent) {

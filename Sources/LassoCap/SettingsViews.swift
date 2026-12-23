@@ -423,7 +423,7 @@ private struct ActionsTab: View {
 
 // MARK: - 스타일
 
-private struct StyleTab: View {
+struct StyleTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
@@ -431,11 +431,14 @@ private struct StyleTab: View {
             ToolbarCard(model: model)
             HStack(alignment: .top, spacing: 18) {
                 VStack(spacing: 0) {
-                    ForEach(SettingsModel.styledTools, id: \.self) { t in side(t.slotTitle, t.slotSymbol, t) }
-                    side("결과 이미지", "photo", nil)
+                    ForEach(SettingsModel.styledTools, id: \.self) { t in
+                        side(t.slotTitle, t.slotSymbol, on: !model.styleWatermark && model.styleTool == t) { model.styleTool = t }
+                    }
+                    side("결과 이미지", "photo", on: !model.styleWatermark && model.styleTool == nil) { model.styleTool = nil }
+                    side("워터마크", "signature", on: model.styleWatermark) { model.styleWatermark = true }
                 }
                 .frame(width: 126)
-                ToolPane(model: model)
+                if model.styleWatermark { WatermarkPane(model: model) } else { ToolPane(model: model) }
             }
             .frame(height: 360)
             .padding(16)
@@ -444,18 +447,20 @@ private struct StyleTab: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private func side(_ title: String, _ symbol: String, _ tool: AnnotationTool?) -> some View {
-        let on = model.styleTool == tool
-        return Button { model.styleTool = tool } label: {
+    /// 목록 한 줄의 높이. 13줄이 카드 높이에 맞는다.
+    static let sideRow: CGFloat = 27.5
+
+    private func side(_ title: String, _ symbol: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 20)
                     .environment(\.locale, Locale(identifier: "en"))
                 Text(title).font(.system(size: 13, weight: on ? .semibold : .regular))
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8).frame(height: 28)
+            .padding(.horizontal, 8).frame(height: 26)
             .background(RoundedRectangle(cornerRadius: 8).fill(on ? Theme.fill : .clear))
-            .frame(height: 30)
+            .frame(height: Self.sideRow)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -678,6 +683,153 @@ private struct ToolPane: View {
     }
 }
 
+/// 워터마크 미리보기와 설정
+private struct WatermarkPane: View {
+    @ObservedObject var model: SettingsModel
+    private static let width: CGFloat = 564, sample = CGSize(width: 264, height: 150)
+    private var mark: Watermark { model[\.watermark] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text("워터마크").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text(note.text).font(.system(size: 12)).foregroundStyle(note.warn ? Theme.warn : Theme.dim)
+                Toggle("캡처할 때 자동으로 넣기", isOn: model.bind(\.watermark.auto)).toggleStyle(.switch).controlSize(.small)
+                    .font(.system(size: 13, weight: .medium))
+            }
+            HStack(alignment: .top, spacing: 16) {
+                preview
+                content.frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            HStack(spacing: 6) {
+                ForEach(Watermark.Spot.allCases, id: \.self) { s in
+                    Choice(title: s.title, on: mark.spot == s) { model.bind(\.watermark.spot).wrappedValue = s } preview: { spot(s) }
+                }
+            }
+            HStack(spacing: 18) {
+                slider("크기", \.watermark.size, Watermark.sizeRange, "\(Int(mark.size))")
+                slider("진하기", \.watermark.opacity, Watermark.opacityRange, "\(Int((mark.opacity * 100).rounded()))%")
+                slider("간격", \.watermark.gap, Watermark.gapRange, "\(Int(mark.gap))")
+                    .disabled(mark.spot != .tile).opacity(mark.spot == .tile ? 1 : 0.35)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: Self.width)
+    }
+
+    private var note: (text: String, warn: Bool) {
+        if model.logoRefused && mark.kind == .logo { return ("그 파일은 그림으로 열 수 없습니다.", true) }
+        if mark.auto && !mark.hasContent { return (mark.kind == .text ? "글자를 적으면 들어갑니다." : "로고를 고르면 들어갑니다.", true) }
+        return mark.auto ? ("캡처 중 U 로 그 장만 뺍니다.", false) : ("", false)
+    }
+
+    /// 밝은 곳과 어두운 곳에서 어떻게 보이는지 함께 보여 준다. 아직 비어 있으면 예시 글자로.
+    private var preview: some View {
+        var shown = mark
+        if !shown.hasContent { shown.kind = .text; shown.text = "예시 워터마크" }
+        return StylePreview.image(Self.sample) { ctx in
+            let area = CGRect(origin: .zero, size: Self.sample)
+            ctx.setFillColor(gray: 0.96, alpha: 1)
+            ctx.fill(area)
+            ctx.setFillColor(red: 0.13, green: 0.16, blue: 0.22, alpha: 1)
+            ctx.move(to: CGPoint(x: area.midX + 40, y: 0))
+            for p in [CGPoint(x: area.maxX, y: 0), CGPoint(x: area.maxX, y: area.maxY), CGPoint(x: area.midX - 40, y: area.maxY)] { ctx.addLine(to: p) }
+            ctx.fillPath()
+            shown.draw(in: ctx, area: area, scale: 2)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var content: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("종류", selection: model.bind(\.watermark.kind)) {
+                ForEach(Watermark.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            if mark.kind == .text {
+                TextField("", text: model.bind(\.watermark.text))
+                    .textFieldStyle(.plain).font(.system(size: 13))
+                    // 기본 예시 글자는 어두운 칸에서 안 보여 직접 얹는다
+                    .overlay(alignment: .leading) {
+                        if mark.text.isEmpty { Text("예: © 홍길동").font(.system(size: 13)).foregroundStyle(Theme.dim).allowsHitTesting(false).accessibilityHidden(true) }
+                    }
+                    .padding(.horizontal, 10).frame(height: 30)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.well))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+                    .accessibilityLabel("워터마크 글자")
+                HStack(spacing: 8) {
+                    SoftButton("날짜 넣기") { insert(Watermark.dateToken) }
+                    SoftButton("시각 넣기") { insert(Watermark.timeToken) }
+                }
+                HStack(spacing: 10) {
+                    Text("색").font(.system(size: 12)).foregroundStyle(Theme.dim)
+                    ForEach(Watermark.colors, id: \.self) { hex in color(hex) }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    if let logo = mark.logo {
+                        Image(decorative: logo, scale: 2).resizable().aspectRatio(contentMode: .fit).frame(width: 64, height: 44)
+                            .padding(4).background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.25)))
+                    }
+                    SoftButton(mark.logo == nil ? "그림 고르기" : "다른 그림으로") { model.pickLogo() }
+                }
+                Text("배경이 투명한 PNG 나 SVG 가 좋습니다. 원본을 지워도 남습니다.").font(.system(size: 12)).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func insert(_ token: String) {
+        let t = mark.text
+        model.bind(\.watermark.text).wrappedValue = t.isEmpty || t.hasSuffix(" ") ? t + token : t + " " + token
+    }
+
+    private func color(_ hex: String) -> some View {
+        let on = mark.colorHex == hex
+        return Button { model.bind(\.watermark.colorHex).wrappedValue = hex } label: {
+            Circle().fill(Color(cgColor: Settings.color(hex: hex))).frame(width: 18, height: 18)
+                .padding(3).overlay(Circle().stroke(on ? Theme.accent : Theme.line, lineWidth: on ? 2 : 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(["FFFFFF": "흰색", "000000": "검은색", "8E8E93": "회색"][hex] ?? "빨간색")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// 놓일 자리를 작은 화면으로
+    private func spot(_ s: Watermark.Spot) -> some View {
+        let size = CGSize(width: 44, height: 28)
+        return StylePreview.image(size) { ctx in
+            ctx.setStrokeColor(gray: 1, alpha: 0.45)
+            ctx.addPath(CGPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerWidth: 4, cornerHeight: 4, transform: nil))
+            ctx.strokePath()
+            ctx.setFillColor(gray: 1, alpha: 0.95)
+            var w = Watermark()
+            w.spot = s
+            guard s == .tile else {
+                ctx.fill(w.frame(for: CGSize(width: 16, height: 5), in: CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2), shape: nil))
+                return
+            }
+            for p in [CGPoint(x: 9, y: 8), CGPoint(x: 24, y: 8), CGPoint(x: 37, y: 11), CGPoint(x: 8, y: 19), CGPoint(x: 21, y: 19), CGPoint(x: 35, y: 21)] {
+                ctx.saveGState()
+                ctx.translateBy(x: p.x, y: p.y)
+                ctx.rotate(by: Watermark.tilt)
+                ctx.fill(CGRect(x: -4.5, y: -1.5, width: 9, height: 3))
+                ctx.restoreGState()
+            }
+        }
+    }
+
+    private func slider(_ name: String, _ key: ReferenceWritableKeyPath<Settings, Double>, _ range: ClosedRange<Double>, _ value: String) -> some View {
+        VStack(spacing: 4) {
+            HStack { Text(name).foregroundStyle(Theme.dim); Spacer(); Text(value).monospacedDigit() }.font(.system(size: 12))
+            Slider(value: model.bind(key), in: range).controlSize(.small).accessibilityLabel("워터마크 \(name)")
+        }
+    }
+}
+
 private extension CGFloat { var label: String { "\(Int(self))" } }
 private extension Bool { var outsideTitle: String { self ? "흰색" : "투명" } }
 
@@ -740,6 +892,20 @@ private struct ToolbarCard: View {
                 Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: ToolbarLayout.color).offset(x: x - 0.5, y: 8)
             }
             if model.toolbarPattern { cell(.pattern, width: ToolbarLayout.pattern).offset(x: layout.patternX, y: 5) }
+            if layout.showsWatermark {
+                Button { model.styleWatermark = true } label: {
+                    Image(systemName: "signature").font(.system(size: 13, weight: .semibold))
+                        .frame(width: ToolbarLayout.tool.width, height: ToolbarLayout.tool.height)
+                        .overlay(alignment: .bottomTrailing) {
+                            Text("U").font(.system(size: 8, weight: .bold)).foregroundStyle(.white.opacity(0.75)).padding(.trailing, 2)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("워터마크 (U)")
+                .accessibilityLabel("워터마크 설정 열기")
+                .offset(x: layout.watermarkX, y: 5)
+            }
             ForEach(0..<model.palette.count, id: \.self) { i in swatch(i).offset(x: layout.colorX(i) - 5, y: 3) }
             if let drag, case .tool = drag.item, let g = gap(at: drag.at) {
                 Capsule().fill(Theme.accent).frame(width: 3, height: 30)

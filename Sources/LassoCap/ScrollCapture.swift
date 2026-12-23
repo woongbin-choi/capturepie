@@ -224,6 +224,7 @@ final class ScrollCaptureController {
         phase = .framing
         setLocked(false)
         bar.state = .framing(hotkey: Settings.shared.hotkeysPaused ? nil : Settings.shared.hotkeys[.scroll]?.display)
+        bar.offerWatermark(Settings.shared.watermark.active)
         preview.orderOut(nil)
         setGlassFrame(frame)
         glass.orderFrontRegardless()
@@ -289,9 +290,9 @@ final class ScrollCaptureController {
         bar.state = .finishing
         Task { @MainActor in
             let result = await grabber.finish()
-            let s = screen
+            let s = screen, mark = bar.watermarkOn ? Settings.shared.watermark : nil
             close()
-            onFinished?(result.image, s, result.gaps)
+            onFinished?(result.image.map { mark?.stamped($0, scale: scale) ?? $0 }, s, result.gaps)
         }
     }
 
@@ -400,6 +401,9 @@ final class ScrollBarView: NSView {
     var state = State.framing(hotkey: nil) { didSet { if state != oldValue { refresh() } } }
     let closeButton = RecorderCloseButton(badge: false)
     let mainButton = ScrollMainButton()
+    /// 워터마크를 자동으로 넣는 동안에만 보인다. 끄면 이번 스크롤 캡처에만 빠진다.
+    let watermarkBox = ScrollCheckBox(checkboxWithTitle: "", target: nil, action: nil)
+    var watermarkOn: Bool { !watermarkBox.isHidden && watermarkBox.state == .on }
     private let label = NSTextField(labelWithString: "")
     private var dragStart: (mouse: CGPoint, frame: CGRect)?
 
@@ -410,7 +414,10 @@ final class ScrollBarView: NSView {
         mainButton.target = self
         mainButton.action = #selector(mainTapped)
         label.lineBreakMode = .byTruncatingTail
-        [closeButton, mainButton, label].forEach(addSubview)
+        watermarkBox.attributedTitle = NSAttributedString(string: "워터마크", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.white])
+        watermarkBox.appearance = NSAppearance(named: .darkAqua)
+        watermarkBox.isHidden = true
+        [closeButton, mainButton, watermarkBox, label].forEach(addSubview)
         refresh()
     }
 
@@ -419,6 +426,12 @@ final class ScrollBarView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     @objc private func closeTapped() { onClose?() }
     @objc private func mainTapped() { onMain?() }
+
+    func offerWatermark(_ on: Bool) {
+        watermarkBox.isHidden = !on
+        watermarkBox.state = on ? .on : .off
+        needsLayout = true
+    }
 
     private func refresh() {
         label.font = .systemFont(ofSize: 12)
@@ -455,8 +468,9 @@ final class ScrollBarView: NSView {
         let h = bounds.height
         closeButton.frame = CGRect(x: 10, y: (h - 26) / 2, width: 26, height: 26)
         mainButton.frame = CGRect(x: 46, y: (h - 28) / 2, width: 76, height: 28)
-        let lh = label.intrinsicContentSize.height
-        label.frame = CGRect(x: 134, y: (h - lh) / 2, width: max(0, bounds.width - 146), height: lh)
+        let lh = label.intrinsicContentSize.height, box = watermarkBox.intrinsicContentSize
+        watermarkBox.frame = CGRect(x: bounds.width - box.width - 12, y: (h - box.height) / 2, width: box.width, height: box.height)
+        label.frame = CGRect(x: 134, y: (h - lh) / 2, width: max(0, bounds.width - 146 - (watermarkBox.isHidden ? 0 : box.width + 12)), height: lh)
     }
 
     override func mouseDown(with event: NSEvent) { dragStart = (NSEvent.mouseLocation, glassFrame?() ?? .zero) }
@@ -466,6 +480,11 @@ final class ScrollBarView: NSView {
         onDrag?(s.frame, CGSize(width: m.x - s.mouse.x, height: m.y - s.mouse.y))
     }
     override func mouseUp(with event: NSEvent) { dragStart = nil }
+}
+
+/// 굴리느라 다른 앱이 앞에 있을 때도 첫 클릭에 눌리는 체크 상자
+final class ScrollCheckBox: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// 파란 알약 버튼(시작·완료)

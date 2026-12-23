@@ -17,6 +17,7 @@ enum SelfTest {
         ("메뉴", "트레이 메뉴 키"),
         ("녹화", "화면 녹화 창"),
         ("설정", "설정 창"),
+        ("워터마크", "워터마크 그리기·자동 적용·캡처마다 빼기"),
         ("원형", "원형 메뉴"),
     ]
 
@@ -145,6 +146,7 @@ enum SelfTest {
         }
         if on("메뉴") { failures += MenuKeySelfTest.run() }
         if on("녹화") { failures += RecorderSelfTest.run(outDir: outDir) }
+        if on("워터마크") { failures += WatermarkSelfTest.run(screen: screen, size: size, scale: scale, outDir: outDir) }
         if on("설정") { failures += MainActor.assumeIsolated { SettingsSelfTest.run(outDir: outDir) } }
         if on("원형") { failures += MainActor.assumeIsolated { WheelSelfTest.run(outDir: outDir) } }
         print(failures == 0 ? "ALL PASS" : "\(failures) FAIL")

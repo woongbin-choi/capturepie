@@ -147,6 +147,9 @@ final class OverlayController {
         views.forEach { $0.setShape(kind) }
     }
 
+    /// 이번 캡처에만 워터마크를 넣거나 뺀다. 어느 화면을 고를지 모르니 모든 화면에 함께 적용한다.
+    func setWatermark(_ on: Bool) { views.forEach { $0.watermarkOn = on } }
+
     /// 마지막 복사 결과 설명 (알림 부제·테스트 확인용)
     private(set) var lastCopyDetail: String?
     /// 테스트에서는 알림·소리를 끈다
@@ -158,7 +161,8 @@ final class OverlayController {
         guard let clip = view.selection,
               let screenImage = view.image,
               let img = Cropper.render(screenImage: screenImage, screenSize: view.bounds.size, clip: clip,
-                                       strokes: view.strokes, fillWhite: Settings.shared.fillWhite)
+                                       strokes: view.strokes, fillWhite: Settings.shared.fillWhite,
+                                       watermark: view.watermarkOn ? view.watermark : nil)
         else { close(); return }
         finishCopy(img, scale: view.scale, title: view.shape.title,
                    region: CaptureRegion(displayID: view.displayID, path: clip, shape: view.shape))
@@ -169,7 +173,7 @@ final class OverlayController {
             pendingCopy = { [weak self, weak view] in if let view { self?.copyFullScreen(from: view) } }
             return
         }
-        finishCopy(image, scale: view.scale, title: ShapeKind.fullscreen.title,
+        finishCopy(view.watermarkOn ? view.watermark.stamped(image, scale: view.scale) : image, scale: view.scale, title: ShapeKind.fullscreen.title,
                    region: CaptureRegion(displayID: view.displayID, path: CGPath(rect: view.bounds, transform: nil),
                                          shape: .rectangle))
     }
@@ -257,6 +261,10 @@ final class OverlayView: NSView {
     private let tools = Settings.shared.toolbarTools
     private let showsPattern = Settings.shared.toolbarPattern
     private var strokeColor: CGColor = Settings.shared.strokeColor
+    let watermark = Settings.shared.watermark
+    /// 이번 캡처에 워터마크를 넣을지. 끈 것은 저장하지 않아 다음 캡처에는 다시 들어간다.
+    fileprivate(set) var watermarkOn = Settings.shared.watermark.active { didSet { needsDisplay = true } }
+    private(set) var watermarkRect: CGRect?
     private(set) var tool: AnnotationTool = Settings.shared.annotationTool
     private var paletteRects: [(rect: CGRect, hex: String)] = []
     private var toolRects: [(rect: CGRect, tool: AnnotationTool)] = []
@@ -562,6 +570,9 @@ final class OverlayView: NSView {
             Annotations.draw(all, in: ctx)
             ctx.restoreGState()
         }
+        if watermarkOn, let sel = selection {
+            watermark.draw(in: ctx, area: Cropper.box(of: sel, in: bounds.size), shape: sel, scale: scale)
+        }
         drawAnchors(ctx)
         if let i = tool == .move ? selectedIndex : eraseIndex, strokes.indices.contains(i) {
             let r = strokes[i].bounds.insetBy(dx: -5, dy: -5)
@@ -627,8 +638,14 @@ final class OverlayView: NSView {
         tools.filter(\.draws).count > 1 ? "글자 키로 도구 바꾸기" : nil
     }
 
+    private func toggleWatermark() {
+        guard watermark.active else { return }
+        controller?.setWatermark(!watermarkOn)
+    }
+    private var watermarkHint: String? { watermark.active ? (watermarkOn ? "U 워터마크 빼기" : "U 워터마크 넣기") : nil }
+
     private func drawHint() {
-        let text: String
+        var text: String
         switch phase {
         case .idle, .selecting:
             if shape == .window {
@@ -654,6 +671,7 @@ final class OverlayView: NSView {
                        "⌘Z 되돌리기 · ESC 취소"].compactMap { $0 }.joined(separator: " · ")
             }
         }
+        if phase == .idle, let watermarkHint { text += " · \(watermarkHint)" }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
             .foregroundColor: NSColor.white,
@@ -669,6 +687,7 @@ final class OverlayView: NSView {
         paletteRects = []
         toolRects = []
         patternRect = nil
+        watermarkRect = nil
         textStyleRects = []
         subBarRect = nil
         pickRects = []
@@ -680,7 +699,8 @@ final class OverlayView: NSView {
     private func drawPalette(below box: NSRect) {
         let presets = palette
         let d = ToolbarLayout.color
-        let layout = ToolbarLayout(toolCount: tools.count, showsPattern: showsPattern, colorCount: presets.count)
+        let layout = ToolbarLayout(toolCount: tools.count, showsPattern: showsPattern, colorCount: presets.count,
+                                   showsWatermark: watermark.active)
         let bg = NSRect(x: (bounds.width - layout.width) / 2, y: box.minY - ToolbarLayout.height - 10,
                         width: layout.width, height: ToolbarLayout.height)
         NSColor(white: 0, alpha: 0.7).setFill()
@@ -719,6 +739,18 @@ final class OverlayView: NSView {
             }
             drawKey("F", in: pr)
             patternRect = pr
+        }
+
+        if watermark.active {
+            let r = NSRect(x: bg.minX + layout.watermarkX, y: bg.minY + 5, width: ToolbarLayout.tool.width, height: ToolbarLayout.tool.height)
+            if watermarkOn {
+                NSColor(white: 1, alpha: 0.28).setFill()
+                NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+            }
+            Annotations.symbol("signature", size: 13, weight: .semibold, color: NSColor(white: 1, alpha: watermarkOn ? 1 : 0.4),
+                               center: CGPoint(x: r.midX, y: r.midY + 1))
+            drawKey("U", in: r)
+            watermarkRect = r
         }
 
         if let style = activeTextStyle { drawTextBar(below: bg, style: style) } else { drawPicks(below: bg) }
@@ -941,6 +973,7 @@ final class OverlayView: NSView {
         func named(_ title: String, _ key: String) -> String { key.isEmpty ? title : "\(title) (\(key))" }
         if let t = toolRects.first(where: { $0.rect.contains(p) }) { return (named(t.tool.slotTitle, t.tool.keyLabel), t.rect) }
         if let r = patternRect, r.contains(p) { return (named("선 종류", "F"), r) }
+        if let r = watermarkRect, r.contains(p) { return (named(watermarkOn ? "워터마크 빼기" : "워터마크 넣기", "U"), r) }
         if let i = paletteRects.firstIndex(where: { $0.rect.contains(p) }) { return (named("색", "\(i + 1)"), paletteRects[i].rect) }
         guard let hit = pickRects.first(where: { $0.rect.contains(p) }) else { return nil }
         switch hit.pick {
@@ -1001,6 +1034,10 @@ final class OverlayView: NSView {
             }
             if patternRect?.contains(p) == true {
                 cyclePattern()
+                return
+            }
+            if watermarkRect?.contains(p) == true {
+                toggleWatermark()
                 return
             }
             // 더블클릭 = 복사. 강조선을 그린 뒤에도 동작한다.
@@ -1215,6 +1252,10 @@ final class OverlayView: NSView {
         }
         if phase == .annotating, showsPattern, event.keyCode == UInt16(kVK_ANSI_F) {
             cyclePattern()
+            return
+        }
+        if event.keyCode == UInt16(kVK_ANSI_U) {
+            toggleWatermark()   // 영역을 잡기 전에도: 1 전체 복사나 Space 바로 복사에서 빼려고
             return
         }
         if let d = OverlayView.digitKeyCodes[event.keyCode] {
