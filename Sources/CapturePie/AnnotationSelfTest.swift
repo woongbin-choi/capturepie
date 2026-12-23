@@ -60,7 +60,7 @@ enum AnnotationSelfTest {
 
         func check(_ name: String, shape: ShapeKind = .rectangle, prefix: String = "강조",
                    _ body: (OverlayView, NSWindow, OverlayController, NSPasteboard) -> Bool) {
-            let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapAnnoTest"))
+            let pb = NSPasteboard(name: NSPasteboard.Name("CapturePieAnnoTest"))
             pb.clearContents()
             defer { pb.releaseGlobally() }
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,

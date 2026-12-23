@@ -50,7 +50,7 @@ enum RecorderSelfTest {
         for n in ["휴가.mp4", "CapturePie 메모.txt"] { try? Data("x".utf8).write(to: dir.appendingPathComponent(n)) }
         check("우리 녹화만 최근 것부터(예전 이름 LassoCap 도)", (try? RecordedClips.list(in: dir).map(\.lastPathComponent)) == names.reversed())
 
-        let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapRecorderTest"))
+        let pb = NSPasteboard(name: NSPasteboard.Name("CapturePieRecorderTest"))
         defer { pb.releaseGlobally() }
         let rc = RecorderController(folder: dir, pasteboard: pb, defaults: nil)
         rc.list.showsToast = false

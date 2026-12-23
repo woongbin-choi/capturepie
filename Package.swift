@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "LassoCap",
+    name: "CapturePie",
     platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(
-            name: "LassoCap",
-            path: "Sources/LassoCap",
+            name: "CapturePie",
+            path: "Sources/CapturePie",
             linkerSettings: [
                 .linkedFramework("Carbon"),
                 .linkedFramework("ScreenCaptureKit"),

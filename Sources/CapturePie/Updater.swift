@@ -39,9 +39,9 @@ enum UpdateError: LocalizedError {
 @MainActor
 final class Updater {
     static let shared = Updater()
-    static let changed = Notification.Name("LassoCapUpdaterChanged")
-    nonisolated static let latestAPI = URL(string: "https://api.github.com/repos/woongbin-choi/lassocap/releases/latest")!
-    nonisolated static let releasesPage = URL(string: "https://github.com/woongbin-choi/lassocap/releases")!
+    static let changed = Notification.Name("CapturePieUpdaterChanged")
+    nonisolated static let latestAPI = URL(string: "https://api.github.com/repos/woongbin-choi/capturepie/releases/latest")!
+    nonisolated static let releasesPage = URL(string: "https://github.com/woongbin-choi/capturepie/releases")!
     /// 앱 이름은 CapturePie 로 바뀌었지만 번들 ID 는 그대로 둔다. 바꾸면 화면 기록 권한과 설정이 끊긴다.
     nonisolated static let bundleID = "com.lassocap.app"
     /// 릴리스 파일과 그 안의 앱 이름. 앞의 것을 먼저 찾고, 없으면 예전 이름(0.4.20 까지)을 쓴다.

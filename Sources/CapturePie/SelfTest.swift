@@ -1,8 +1,8 @@
 import AppKit
 
 /// 화면 기록 권한 없이 자르기·합성·클립보드 쓰기를 검증한다.
-/// `LassoCap --selftest <출력폴더>` : 모양별 PNG 를 만들고, 전용 페이스트보드(일반 클립보드 아님)에 써서 되읽는다.
-/// `LassoCap --selftest <출력폴더> 스크롤 설정 …` : 고른 묶음만 돌린다(묶음 이름은 `groups`).
+/// `CapturePie --selftest <출력폴더>` : 모양별 PNG 를 만들고, 전용 페이스트보드(일반 클립보드 아님)에 써서 되읽는다.
+/// `CapturePie --selftest <출력폴더> 스크롤 설정 …` : 고른 묶음만 돌린다(묶음 이름은 `groups`).
 enum SelfTest {
     /// 묶음 이름과 설명
     static let groups: [(name: String, about: String)] = [
@@ -36,7 +36,7 @@ enum SelfTest {
             print("FAIL: 가짜 화면 이미지 생성 실패"); return 1
         }
         try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-        let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapSelfTest"))
+        let pb = NSPasteboard(name: NSPasteboard.Name("CapturePieSelfTest"))
         defer { pb.releaseGlobally() }
 
         let start = CGPoint(x: 100, y: 100), end = CGPoint(x: 500, y: 400)
@@ -169,7 +169,7 @@ enum SelfTest {
         /// 시나리오 하나: 새 오버레이를 만들고 steps 를 실행한 뒤 복사됐는지/이미지 크기를 돌려준다.
         func scenario(_ name: String, shape: ShapeKind, expectCopy: Bool, expectSize: (Int, Int)? = nil,
                       _ steps: (OverlayView, NSWindow) -> Void) {
-            let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapSelfTest-\(name)"))
+            let pb = NSPasteboard(name: NSPasteboard.Name("CapturePieSelfTest-\(name)"))
             pb.clearContents()
             defer { pb.releaseGlobally() }
             let win = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
@@ -287,7 +287,7 @@ enum SelfTest {
         }
         func check(_ name: String, shape: ShapeKind = .rectangle,
                    _ body: (OverlayView, NSWindow, OverlayController, NSPasteboard, ClosedFlag) -> Bool) {
-            let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapKeyTest"))
+            let pb = NSPasteboard(name: NSPasteboard.Name("CapturePieKeyTest"))
             pb.clearContents()
             defer { pb.releaseGlobally() }
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
@@ -350,7 +350,7 @@ enum SelfTest {
             select(v, w)
             guard let bmp = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return false }
             v.cacheDisplay(in: v.bounds, to: bmp)
-            let file = NSTemporaryDirectory() + "lassocap-palette.png"
+            let file = NSTemporaryDirectory() + "capturepie-palette.png"
             try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
             print("      → \(file)")
             return true
@@ -403,7 +403,7 @@ enum SelfTest {
         let ns = NSGraphicsContext(cgContext: ctx, flipped: false)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ns
-        NSAttributedString(string: "LassoCap 테스트 화면 ↑ 위쪽", attributes: [
+        NSAttributedString(string: "CapturePie 테스트 화면 ↑ 위쪽", attributes: [
             .font: NSFont.boldSystemFont(ofSize: 28), .foregroundColor: NSColor.white,
         ]).draw(at: NSPoint(x: 140, y: 330))
         NSGraphicsContext.restoreGraphicsState()

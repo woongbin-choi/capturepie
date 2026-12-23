@@ -15,7 +15,7 @@ enum UpdateSelfTest {
               && Updater.isNewer("1.0", than: "0.99.99") && !Updater.isNewer("0.3", than: "0.3.0"))
 
         let json = """
-        {"tag_name":"v0.3.0","html_url":"https://github.com/woongbin-choi/lassocap/releases/tag/v0.3.0","body":"- 합치기",
+        {"tag_name":"v0.3.0","html_url":"https://github.com/woongbin-choi/capturepie/releases/tag/v0.3.0","body":"- 합치기",
          "assets":[{"name":"other.zip","browser_download_url":"https://x/other.zip"},
                    {"name":"LassoCap.dmg","browser_download_url":"https://x/LassoCap.dmg","digest":"sha256:000000"},
                    {"name":"CapturePie.dmg","browser_download_url":"https://x/CapturePie.dmg","digest":"sha256:ABCDEF"}]}
@@ -30,7 +30,7 @@ enum UpdateSelfTest {
         do { _ = try Updater.parse(Data(noDMG.utf8)) } catch UpdateError.noDMG { gotNoDMG = true } catch {}
         check("DMG 없는 릴리스는 거부", gotNoDMG)
 
-        let file = URL(fileURLWithPath: NSTemporaryDirectory() + "lassocap-sha-test.txt")
+        let file = URL(fileURLWithPath: NSTemporaryDirectory() + "capturepie-sha-test.txt")
         try? Data("abc".utf8).write(to: file)
         let good = (try? Updater.verify(file, sha256: "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD")) != nil
         let bad = (try? Updater.verify(file, sha256: String(repeating: "0", count: 64))) == nil

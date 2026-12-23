@@ -19,8 +19,8 @@ enum CombineSelfTest {
 
         final class Env {
             let c: CombineController
-            let input = NSPasteboard(name: .init("lassocap.combine.in.\(UUID().uuidString)"))
-            let output = NSPasteboard(name: .init("lassocap.combine.out.\(UUID().uuidString)"))
+            let input = NSPasteboard(name: .init("capturepie.combine.in.\(UUID().uuidString)"))
+            let output = NSPasteboard(name: .init("capturepie.combine.out.\(UUID().uuidString)"))
             var closed = false
             init() {
                 c = CombineController()
@@ -156,9 +156,9 @@ enum CombineSelfTest {
             return abs(s - want) < 0.01 && s > 2
         }
         check("파일 끌어다 놓기·선택: 파일 경로에서 원본 크기로 읽음") { e in
-            let file = URL(fileURLWithPath: NSTemporaryDirectory() + "lassocap-combine-test.png")
+            let file = URL(fileURLWithPath: NSTemporaryDirectory() + "capturepie-combine-test.png")
             try? NSBitmapImageRep(cgImage: blue).representation(using: .png, properties: [:])?.write(to: file)
-            let pb = NSPasteboard(name: .init("lassocap.combine.drop.\(UUID().uuidString)"))
+            let pb = NSPasteboard(name: .init("capturepie.combine.drop.\(UUID().uuidString)"))
             pb.clearContents()
             pb.writeObjects([file as NSURL])
             let imgs = ImageLoader.images(from: pb)

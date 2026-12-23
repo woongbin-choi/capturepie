@@ -70,7 +70,7 @@ enum WatermarkSelfTest {
             return !w.active && w.stamped(screen, scale: scale) === screen
         }())
         var w = Watermark()
-        (w.auto, w.text, w.spot, w.size, w.opacity, w.gap, w.colorHex) = (true, "© LassoCap", .tile, 20, 0.5, 80, "FF2626")
+        (w.auto, w.text, w.spot, w.size, w.opacity, w.gap, w.colorHex) = (true, "© CapturePie", .tile, 20, 0.5, 80, "FF2626")
         s.watermark = w
         let back = s.watermark
         check("고른 값이 저장됨", back.active && back.text == w.text && back.spot == .tile && back.size == 20 && back.opacity == 0.5 && back.gap == 80 && back.colorHex == "FF2626")
@@ -141,7 +141,7 @@ enum WatermarkSelfTest {
         (w.spot, w.opacity) = (.bottomRight, 0.6)
         s.watermark = w
         func overlay(_ body: (OverlayView, NSWindow, (UInt16) -> Void) -> Void) -> CGImage? {
-            let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapWatermarkTest"))
+            let pb = NSPasteboard(name: NSPasteboard.Name("CapturePieWatermarkTest"))
             pb.clearContents()
             defer { pb.releaseGlobally() }
             let win = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: true)

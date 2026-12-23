@@ -14,9 +14,9 @@ struct ScrollProgress {
 /// 처리가 밀리면 가장 최근 장 하나만 남기고 버린다(겹친 부분이 넉넉하면 몇 장 건너뛰어도 이어진다).
 final class ScrollGrabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     /// 스트림 콜백 큐
-    private let queue = DispatchQueue(label: "lassocap.scroll.capture")
+    private let queue = DispatchQueue(label: "capturepie.scroll.capture")
     /// 잇기 큐(무거운 계산)
-    private let work = DispatchQueue(label: "lassocap.scroll.stitch")
+    private let work = DispatchQueue(label: "capturepie.scroll.stitch")
     private let lock = NSLock()
     /// 잇는 동안 쌓아 둘 장 수. 넘치면 마지막 장만 새 것으로 바꾼다
     static let queueLimit = 6

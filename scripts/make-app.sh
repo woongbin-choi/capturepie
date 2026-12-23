@@ -7,8 +7,7 @@ cd "$(dirname "$0")/.."
 # Apple Silicon + 인텔 맥 양쪽에서 돌아가는 유니버설 바이너리
 swift build -c release --arch arm64 --arch x86_64
 # 결과물 위치는 Swift 버전마다 다르다. 박아 두면 예전 위치에 남은 옛 파일을 조용히 넣게 되므로 도구에 물어본다
-# 소스 폴더와 빌드 대상 이름은 예전 그대로 LassoCap 이고, 앱에 넣을 때 CapturePie 로 바꾼다
-BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/LassoCap"
+BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/CapturePie"
 APP=dist/CapturePie.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

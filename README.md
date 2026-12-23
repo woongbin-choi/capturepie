@@ -12,7 +12,7 @@
 ## 설치
 
 <p align="center">
-  <a href="https://github.com/woongbin-choi/lassocap/releases/latest/download/CapturePie.dmg"><img src="assets/download-button.png" width="280" alt="macOS용 다운로드"></a><br>
+  <a href="https://github.com/woongbin-choi/capturepie/releases/latest/download/CapturePie.dmg"><img src="assets/download-button.png" width="280" alt="macOS용 다운로드"></a><br>
   <sub>macOS 14 이상 · Apple Silicon·인텔</sub>
 </p>
 

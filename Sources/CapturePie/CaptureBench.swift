@@ -64,8 +64,8 @@ enum CaptureBench {
             }
             let b1 = mean(shots.first?.image), b2 = mean(shots2.first?.image)
             lines.append("   새 방식: 막 보임 \(ms(n0, n1)) · 화면 채움 \(ms(n0, n2)) [\(ScreenGrabber.lastExcludeMode)] · 밝기 기존 \(String(format: "%.0f", b1)) / 새 \(String(format: "%.0f", b2))")
-            // LASSOCAP_BENCH_IDLE=초 : 실제 사용처럼 한동안 쉬었다가 여는 경우를 잰다
-            let idle = Double(ProcessInfo.processInfo.environment["LASSOCAP_BENCH_IDLE"] ?? "") ?? 0.3
+            // CAPTUREPIE_BENCH_IDLE=초 : 실제 사용처럼 한동안 쉬었다가 여는 경우를 잰다
+            let idle = Double(ProcessInfo.processInfo.environment["CAPTUREPIE_BENCH_IDLE"] ?? "") ?? 0.3
             try? await Task.sleep(nanoseconds: UInt64(idle * 1_000_000_000))
         }
         try? lines.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8)

@@ -48,7 +48,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     static let maxDuration: TimeInterval = 120
 
     /// 영상 쓰기는 이 큐에서만 만진다(스트림 콜백도 이 큐로 온다)
-    private let queue = DispatchQueue(label: "lassocap.record")
+    private let queue = DispatchQueue(label: "capturepie.record")
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
     private var sessionStarted = false

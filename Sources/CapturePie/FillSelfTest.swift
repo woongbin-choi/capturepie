@@ -9,7 +9,7 @@ enum FillSelfTest {
             print("\(ok ? "PASS" : "FAIL") 미리 띄우기 \(name)")
         }
         guard let main = NSScreen.main else { print("FAIL 미리 띄우기: 화면 없음"); return 1 }
-        let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapFillTest"))
+        let pb = NSPasteboard(name: NSPasteboard.Name("CapturePieFillTest"))
         defer { pb.releaseGlobally() }
         func make() -> (OverlayController, OverlayView, CaptureHistory) {
             let oc = OverlayController(screens: [main], shape: .rectangle, previousApp: nil)

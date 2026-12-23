@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 
-/// `LassoCap --selftest-record <폴더>` : 주 화면 가운데를 실제로 2초 녹화하고, 만들어진 MP4 의 길이·크기·코덱을 확인한다.
+/// `CapturePie --selftest-record <폴더>` : 주 화면 가운데를 실제로 2초 녹화하고, 만들어진 MP4 의 길이·크기·코덱을 확인한다.
 /// 화면 기록 권한이 있어야 하므로 기본 셀프테스트와 따로 둔다.
 enum RecordSelfTest {
     @MainActor

@@ -1,6 +1,6 @@
 import AppKit
 
-/// `LassoCap --selftest-scroll <폴더>` : 긴 문서를 담은 창을 실제 화면에 띄우고 조금씩 굴리면서
+/// `CapturePie --selftest-scroll <폴더>` : 긴 문서를 담은 창을 실제 화면에 띄우고 조금씩 굴리면서
 /// ScreenCaptureKit 으로 찍어 이은 결과가 문서와 같은지 본다. 화면 기록 권한이 있어야 한다.
 enum ScrollLiveSelfTest {
     /// 그림을 화소 그대로(배율만큼 줄인 point 크기로) 그리는 뒤집힌 뷰
