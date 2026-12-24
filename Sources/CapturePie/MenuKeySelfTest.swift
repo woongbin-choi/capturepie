@@ -20,10 +20,10 @@ enum MenuKeySelfTest {
         let opt1 = KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(optionKey), keyLabel: "1")
         check("⌥1 표시", opt1.display == "⌥1")
 
-        // 기본값: ⌥1~8 (모양 순서대로)
+        // 기본값: ⌥1~9, ⌥0 (모양 순서대로)
         let defaults = Settings.defaultHotkeys
-        check("기본값 ⌥1~8", ShapeKind.allCases.allSatisfy { kind in
-            defaults[kind].map { $0.modifiers == UInt32(optionKey) && $0.keyLabel == "\(kind.digit)" } ?? false
+        check("기본값 ⌥1~9, ⌥0", ShapeKind.allCases.allSatisfy { kind in
+            defaults[kind].map { $0.modifiers == UInt32(optionKey) && $0.keyLabel == "\(kind.digitKey)" } ?? false
         })
 
         // v2 → v3 이전: 옛 기본값(⇧숫자)만 빠지고 직접 바꾼 건 남는다

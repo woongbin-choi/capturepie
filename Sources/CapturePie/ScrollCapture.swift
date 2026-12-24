@@ -158,6 +158,7 @@ final class ScrollCaptureController {
     let bar = ScrollBarView()
     private let previewView = ScrollPreviewView()
     private let grabber = ScrollGrabber()
+    let auto = AutoScroller()
     private(set) var phase = Phase.framing
     private var scale: CGFloat = 2
     private var screen: NSScreen?
@@ -167,6 +168,8 @@ final class ScrollCaptureController {
     /// 다 이었을 때(이미지, 찍은 화면, 빠진 곳 수). 이미지가 nil 이면 실패.
     var onFinished: ((CGImage?, NSScreen?, Int) -> Void)?
     var onError: ((Error) -> Void)?
+    /// 자동 스크롤을 눌렀는데 권한이 없거나 모자랄 때. 틀은 이미 닫혀 있다.
+    var onNeedsPermission: (@MainActor (ScrollTarget?) -> Void)?
 
     init() {
         glass.contentView = glassView
@@ -192,6 +195,17 @@ final class ScrollCaptureController {
         bar.glassFrame = { [weak self] in self?.glass.frame ?? .zero }
         bar.onMain = { [weak self] in self?.mainAction() }
         bar.onClose = { [weak self] in self?.cancel() }
+        bar.onAuto = { [weak self] in self?.toggleAuto() }
+        auto.onState = { [weak self] in self?.bar.auto = $0 }
+        auto.canScroll = { [weak self] in
+            guard let self else { return false }
+            let p = NSEvent.mouseLocation
+            return self.glass.frame.contains(p) && !self.control.frame.contains(p) && !self.preview.frame.contains(p)
+        }
+        auto.onStop = { [weak self] v in
+            guard let self, self.phase == .capturing else { return }
+            if v == .ended { self.finish() } else { self.bar.autoRefused = true }
+        }
         glassView.onClose = { [weak self] in self?.cancel() }
         for p in [glass, control, preview] {
             p.onEscape = { [weak self] in self?.cancel() }
@@ -241,6 +255,31 @@ final class ScrollCaptureController {
         }
     }
 
+    /// 자동 버튼: 맞추는 중이면 자동으로 굴리며 시작하고, 찍는 중이면 자동을 켜고 끈다. 끈 뒤에는 직접 굴려 이어 갈 수 있다.
+    func toggleAuto() {
+        guard phase == .framing || phase == .capturing else { return }
+        if auto.state != .off { auto.stop(); return }
+        let target = ScrollTarget.at(CGPoint(x: glass.frame.midX, y: glass.frame.midY))
+        guard auto.aim(at: target, level: ScrollPermission.level(for: target), point: glassCenter) else {
+            cancel()   // 틀이 권한 창을 가리지 않게
+            onNeedsPermission?(target)
+            return
+        }
+        if phase == .framing { start(auto: true) } else { startAuto() }
+    }
+
+    /// 틀 가운데(CoreGraphics 전역 좌표)
+    private var glassCenter: CGPoint {
+        CGPoint(x: glass.frame.midX, y: (NSScreen.screens.first?.frame.maxY ?? 0) - glass.frame.midY)
+    }
+
+    private func startAuto() {
+        bar.autoRefused = false
+        // 휠 신호는 마우스 아래 창으로 간다. 버튼을 누르느라 틀 밖에 있는 마우스를 틀 가운데로 옮긴다.
+        if !auto.canScroll() { CGWarpMouseCursorPosition(glassCenter) }
+        auto.start(height: glass.frame.height)
+    }
+
     func cancel(force: Bool = false) {
         if phase == .finishing && !force { return }
         if phase == .capturing || phase == .starting { grabber.cancel() }
@@ -248,6 +287,8 @@ final class ScrollCaptureController {
     }
 
     private func close() {
+        auto.stop()
+        bar.autoRefused = false
         if phase == .framing { UserDefaults.standard.set(NSStringFromRect(glass.frame), forKey: Self.frameKey) }
         phase = .framing
         setLocked(false)
@@ -257,7 +298,7 @@ final class ScrollCaptureController {
         previewView.image = nil
     }
 
-    private func start() {
+    private func start(auto: Bool = false) {
         let screens = NSScreen.screens
         guard let i = RecorderLayout.screenIndex(for: glass.frame, screens: screens.map(\.frame)) else { return }
         let s = screens[i]
@@ -277,6 +318,7 @@ final class ScrollCaptureController {
                                         maxPoints: Self.maxPoints)
                 guard phase == .starting else { grabber.cancel(); return }
                 phase = .capturing
+                if auto { startAuto() }
             } catch {
                 guard phase == .starting else { return }
                 close()
@@ -286,6 +328,7 @@ final class ScrollCaptureController {
     }
 
     private func finish() {
+        auto.stop()
         phase = .finishing
         bar.state = .finishing
         Task { @MainActor in
@@ -298,6 +341,8 @@ final class ScrollCaptureController {
 
     private func progress(_ p: ScrollProgress) {
         guard phase == .capturing || phase == .starting else { return }
+        auto.saw(p.outcome)
+        if case .appended = p.outcome { bar.autoRefused = false }
         let points = Int((CGFloat(p.pixelHeight) / scale).rounded())
         let lost = p.outcome == .lost
         bar.state = .capturing(points: points, gaps: p.gaps, lost: lost)
@@ -386,7 +431,7 @@ final class ScrollPreviewView: NSView {
     }
 }
 
-/// 막대: 왼쪽 닫기, 가운데 시작/완료, 오른쪽 안내·높이. 빈 곳을 끌면 틀이 움직인다.
+/// 막대: 왼쪽 닫기, 시작/완료, 자동 스크롤, 오른쪽 안내·높이. 빈 곳을 끌면 틀이 움직인다.
 final class ScrollBarView: NSView {
     enum State: Equatable {
         case framing(hotkey: String?)
@@ -396,11 +441,16 @@ final class ScrollBarView: NSView {
 
     var onMain: (() -> Void)?
     var onClose: (() -> Void)?
+    var onAuto: (() -> Void)?
     var onDrag: ((CGRect, CGSize) -> Void)?
     var glassFrame: (() -> CGRect)?
     var state = State.framing(hotkey: nil) { didSet { if state != oldValue { refresh() } } }
     let closeButton = RecorderCloseButton(badge: false)
     let mainButton = ScrollMainButton()
+    let autoButton = ScrollMainButton()
+    var auto = AutoScroller.State.off { didSet { if auto != oldValue { refresh() } } }
+    /// 자동으로 굴려 봤지만 움직이지 않았는지
+    var autoRefused = false { didSet { if autoRefused != oldValue { refresh() } } }
     /// 워터마크를 자동으로 넣는 동안에만 보인다. 끄면 이번 스크롤 캡처에만 빠진다.
     let watermarkBox = ScrollCheckBox(checkboxWithTitle: "", target: nil, action: nil)
     var watermarkOn: Bool { !watermarkBox.isHidden && watermarkBox.state == .on }
@@ -413,11 +463,15 @@ final class ScrollBarView: NSView {
         closeButton.action = #selector(closeTapped)
         mainButton.target = self
         mainButton.action = #selector(mainTapped)
+        autoButton.target = self
+        autoButton.action = #selector(autoTapped)
+        autoButton.quiet = true
+        autoButton.toolTip = "페이지 끝까지 자동으로 굴리고 복사합니다"
         label.lineBreakMode = .byTruncatingTail
         watermarkBox.attributedTitle = NSAttributedString(string: "워터마크", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.white])
         watermarkBox.appearance = NSAppearance(named: .darkAqua)
         watermarkBox.isHidden = true
-        [closeButton, mainButton, watermarkBox, label].forEach(addSubview)
+        [closeButton, mainButton, autoButton, watermarkBox, label].forEach(addSubview)
         refresh()
     }
 
@@ -426,6 +480,7 @@ final class ScrollBarView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     @objc private func closeTapped() { onClose?() }
     @objc private func mainTapped() { onMain?() }
+    @objc private func autoTapped() { onAuto?() }
 
     func offerWatermark(_ on: Bool) {
         watermarkBox.isHidden = !on
@@ -444,7 +499,16 @@ final class ScrollBarView: NSView {
         case .capturing(let points, let gaps, let lost):
             mainButton.title = "완료"
             mainButton.isEnabled = true
-            if lost {
+            if auto == .waiting {
+                label.stringValue = "마우스를 틀 안에 두면 계속 굴러가요"
+                label.textColor = NSColor(srgbRed: 1, green: 0.7, blue: 0.3, alpha: 1)
+            } else if autoRefused {
+                label.stringValue = "자동으로 안 굴러가요 · 직접 굴려 주세요"
+                label.textColor = NSColor(srgbRed: 1, green: 0.7, blue: 0.3, alpha: 1)
+            } else if auto == .running {
+                label.stringValue = "\(ScrollLayout.height(points))pt · 끝까지 가면 복사돼요"
+                label.textColor = .white
+            } else if lost {
                 label.stringValue = "일부 빠짐 · 위로 되돌리면 채워져요"
                 label.textColor = NSColor(srgbRed: 1, green: 0.7, blue: 0.3, alpha: 1)
             } else if gaps > 0 {
@@ -459,6 +523,7 @@ final class ScrollBarView: NSView {
             mainButton.isEnabled = false
             label.stringValue = ""
         }
+        autoButton.isHidden = state == .finishing
         mainButton.needsDisplay = true
         needsLayout = true
     }
@@ -468,9 +533,15 @@ final class ScrollBarView: NSView {
         let h = bounds.height
         closeButton.frame = CGRect(x: 10, y: (h - 26) / 2, width: 26, height: 26)
         mainButton.frame = CGRect(x: 46, y: (h - 28) / 2, width: 76, height: 28)
+        // 좁으면 짧은 이름으로
+        let wide = bounds.width >= 520
+        autoButton.title = auto != .off ? (wide ? "자동 멈춤" : "멈춤") : (wide ? "자동 스크롤" : "자동")
+        autoButton.frame = CGRect(x: 128, y: (h - 28) / 2, width: wide ? 92 : 56, height: 28)
+        autoButton.needsDisplay = true
+        let lx = autoButton.frame.maxX + 12
         let lh = label.intrinsicContentSize.height, box = watermarkBox.intrinsicContentSize
         watermarkBox.frame = CGRect(x: bounds.width - box.width - 12, y: (h - box.height) / 2, width: box.width, height: box.height)
-        label.frame = CGRect(x: 134, y: (h - lh) / 2, width: max(0, bounds.width - 146 - (watermarkBox.isHidden ? 0 : box.width + 12)), height: lh)
+        label.frame = CGRect(x: lx, y: (h - lh) / 2, width: max(0, bounds.width - lx - 12 - (watermarkBox.isHidden ? 0 : box.width + 12)), height: lh)
     }
 
     override func mouseDown(with event: NSEvent) { dragStart = (NSEvent.mouseLocation, glassFrame?() ?? .zero) }
@@ -487,8 +558,9 @@ final class ScrollCheckBox: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// 파란 알약 버튼(시작·완료)
+/// 알약 버튼. 시작·완료는 파란색, 자동은 회색(quiet).
 final class ScrollMainButton: NSButton {
+    var quiet = false
     override init(frame: NSRect) {
         super.init(frame: frame)
         isBordered = false
@@ -499,7 +571,7 @@ final class ScrollMainButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 1, dy: 1)
-        let fill = isEnabled ? NSColor(srgbRed: 0.2, green: 0.55, blue: 1, alpha: isHighlighted ? 0.7 : 1) : NSColor(white: 0.3, alpha: 1)
+        let fill = quiet ? NSColor(white: isHighlighted ? 0.2 : 0.3, alpha: 1) : isEnabled ? NSColor(srgbRed: 0.2, green: 0.55, blue: 1, alpha: isHighlighted ? 0.7 : 1) : NSColor(white: 0.3, alpha: 1)
         fill.setFill()
         NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
         let t = NSAttributedString(string: title, attributes: [

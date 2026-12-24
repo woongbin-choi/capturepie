@@ -24,6 +24,22 @@ enum WindowFinder {
         }
     }
 
+    /// p(Cocoa 전역 좌표)를 덮고 있는 맨 앞 일반 창의 앱. 우리 앱 창은 뺀다.
+    static func owner(at p: CGPoint) -> pid_t? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        let top = NSScreen.screens.first { $0.frame.origin == .zero }?.frame.height ?? NSScreen.screens.first?.frame.height ?? 0
+        for info in list {
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let dict = info[kCGWindowBounds as String] as? NSDictionary, let cg = CGRect(dictionaryRepresentation: dict),
+                  cg.width >= minSide, cg.height >= minSide, cocoaRect(fromCG: cg, primaryHeight: top).contains(p) else { continue }
+            return pid
+        }
+        return nil
+    }
+
     /// CoreGraphics 전역 좌표(주 화면 좌상단 원점, 아래로 +)를 Cocoa 전역 좌표(좌하단 원점, 위로 +)로
     static func cocoaRect(fromCG r: CGRect, primaryHeight: CGFloat) -> CGRect {
         CGRect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height)

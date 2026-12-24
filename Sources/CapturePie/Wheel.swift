@@ -158,7 +158,7 @@ final class WheelController {
     /// 처리한 키면 true
     func key(_ event: NSEvent) -> Bool {
         if event.keyCode == 53 { close(); return true }
-        guard let label = KeyCombo.asciiLabel(keyCode: event.keyCode), let d = Int(label), let k = ShapeKind.fromDigit(d), model.slots.contains(k) else { return false }
+        guard let label = KeyCombo.asciiLabel(keyCode: event.keyCode), let d = Int(label), let k = ShapeKind.fromDigit(d == 0 ? 10 : d), model.slots.contains(k) else { return false }
         pick(k)
         return true
     }

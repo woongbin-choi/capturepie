@@ -123,6 +123,75 @@ enum HistorySelfTest {
         return failures
     }
 
+    /// 최근 캡처 창: 화살표·Enter·⌘S·단추, 긴 그림, 빈 상태
+    @MainActor
+    static func window(screen: CGImage, scale: CGFloat, outDir: String) -> Int {
+        var failures = 0
+        func check(_ name: String, _ ok: Bool) {
+            if !ok { failures += 1 }
+            print("\(ok ? "PASS" : "FAIL") 최근 캡처 창 \(name)")
+        }
+        guard let display = NSScreen.main, let small = solid(300, 200, CGColor(srgbRed: 0.2, green: 0.5, blue: 1, alpha: 1)),
+              let doc = ScrollSelfTest.makeDoc(width: 800, height: 6000, seed: 4), let long = ScrollStitcher.image(doc.pixels, width: 800, height: 6000) else { return 1 }
+        let h = CaptureHistory()
+        h.add(small, scale: 2, title: "사각형")
+        h.add(long, scale: 2, title: "스크롤 캡처")
+        h.add(screen, scale: scale, title: "전체 화면")
+        var got: [String] = [], closed = 0
+        func open() -> HistoryController {
+            let c = HistoryController(screen: display, history: h)
+            c.onAction = { got.append("\($0) \($1.title)") }
+            c.onClose = { closed += 1 }
+            c.window?.orderFrontRegardless()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            return c
+        }
+        func key(_ code: Int, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                             characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code))!
+        }
+        func shot(_ c: HistoryController, _ name: String) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            guard let v = c.window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: outDir).appendingPathComponent(name))
+        }
+        func click(_ c: HistoryController, _ x: CGFloat, _ y: CGFloat) {
+            guard let w = c.window else { return }
+            for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                w.sendEvent(NSEvent.mouseEvent(with: t, location: CGPoint(x: x, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+        }
+        var c = open()
+        shot(c, "history-1.png")
+        let first = c.model.selected == 0 && c.model.current?.title == "전체 화면"
+        c.window?.contentView?.keyDown(with: key(123))
+        let stays = c.model.selected == 0
+        c.window?.contentView?.keyDown(with: key(124))
+        check("최신부터 보이고 화살표로 넘김", first && stays && c.model.current?.title == "스크롤 캡처")
+        shot(c, "history-2.png")
+        click(c, 18 + 73 * 2 + 32, 18 + 26)
+        check("아래 작은 그림을 클릭해 고름", c.model.current?.title == "사각형")
+        c.window?.contentView?.keyDown(with: key(36))
+        check("Enter 로 복사하고 닫힘", got == ["copy 사각형"] && closed == 1 && c.window == nil)
+        c = open()
+        let took = c.window?.contentView?.performKeyEquivalent(with: key(1, .command)) == true
+        check("⌘S 로 저장", took && got.last == "save 전체 화면" && closed == 2)
+        c = open()
+        click(c, HistoryController.size.width - 18 - 30, 18 + 52 + 14 + 16)
+        check("복사 단추 클릭", got.last == "copy 전체 화면" && got.count == 3 && closed == 3)
+        c = open()
+        c.act(.clear)
+        shot(c, "history-0.png")
+        c.window?.contentView?.keyDown(with: key(36))
+        let quiet = got.count == 3 && c.window != nil
+        c.window?.contentView?.keyDown(with: key(53))
+        check("기록을 지우면 빈 안내, ESC 로 닫힘", h.items.isEmpty && quiet && closed == 4)
+        return failures
+    }
+
     private static func solid(_ w: Int, _ h: Int, _ c: CGColor) -> CGImage? {
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,

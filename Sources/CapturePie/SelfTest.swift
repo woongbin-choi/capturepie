@@ -99,7 +99,10 @@ enum SelfTest {
         }
         if on("강조") { failures += AnnotationSelfTest.run(screen: screen, size: size, scale: scale, outDir: outDir) }
         if on("편집") { failures += EditSelfTest.run(screen: screen, size: size, scale: scale, outDir: outDir) }
-        if on("기록") { failures += HistorySelfTest.run(screen: screen, size: size, scale: scale) }
+        if on("기록") {
+            failures += HistorySelfTest.run(screen: screen, size: size, scale: scale)
+            failures += MainActor.assumeIsolated { HistorySelfTest.window(screen: screen, scale: scale, outDir: outDir) }
+        }
         if on("채우기") { failures += FillSelfTest.run(screen: screen) }
         if on("합치기") { failures += CombineSelfTest.run(outDir: outDir) }
         if on("스크롤") { failures += ScrollSelfTest.run(outDir: outDir) }

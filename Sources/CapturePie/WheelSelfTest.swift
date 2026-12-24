@@ -16,11 +16,11 @@ enum WheelSelfTest {
         defer { ud.set(saved.0, forKey: "wheelCount"); ud.set(saved.1, forKey: "wheelSlots") }
         (st.wheelCount, st.wheelSlots) = (8, Settings.defaultWheelSlots)
         func at(_ k: ShapeKind, _ c: CGPoint, _ r: CGFloat = 140) -> CGPoint {
-            let a = CGFloat(RingSlice.angle(k.digit - 1, of: 8))
+            let a = CGFloat(RingSlice.angle(Settings.defaultWheelSlots.firstIndex(of: k)!, of: 8))
             return CGPoint(x: c.x + r * cos(a), y: c.y - r * sin(a))   // 그림은 위가 원점이라 y 를 뒤집는다
         }
         let o = CGPoint(x: 500, y: 500)
-        check("칸마다 그 방향의 기능", ShapeKind.allCases.prefix(8).allSatisfy { WheelGeometry.slot(at: at($0, o), center: o, count: 8) == $0.digit - 1 })
+        check("칸마다 그 방향의 기능", Settings.defaultWheelSlots.enumerated().allSatisfy { i, k in WheelGeometry.slot(at: at(k!, o), center: o, count: 8) == i })
         check("가운데와 바깥은 안 골라짐, 누른 채면 멀리 가도 골라짐",
               WheelGeometry.slot(at: CGPoint(x: 530, y: 500), center: o, count: 8) == nil && WheelGeometry.slot(at: at(.ellipse, o, 400), center: o, count: 8) == nil
               && WheelGeometry.slot(at: at(.ellipse, o, 400), center: o, count: 8, outer: .infinity) == 2)
@@ -60,9 +60,9 @@ enum WheelSelfTest {
         let mid = CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY)
 
         var w = open(mid)
-        w.window?.contentView?.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: w.window!.convertPoint(fromScreen: at(.recapture, mid)),
+        w.window?.contentView?.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: w.window!.convertPoint(fromScreen: at(.recent, mid)),
             modifierFlags: [], timestamp: 0, windowNumber: w.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
-        check("마우스를 올린 칸이 밝아짐", w.model.hover == .recapture && picked.isEmpty)
+        check("마우스를 올린 칸이 밝아짐", w.model.hover == .recent && picked.isEmpty)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         if let v = w.window?.contentView?.subviews.first, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
             v.cacheDisplay(in: v.bounds, to: rep)
@@ -95,6 +95,10 @@ enum WheelSelfTest {
         w = open(mid)
         w.window?.contentView?.keyDown(with: key(kVK_ANSI_5, "5"))
         check("숫자로 고르기", picked == [.combine] && closed == 1)
+
+        w = open(mid)
+        w.window?.contentView?.keyDown(with: key(kVK_ANSI_0, "0"))
+        check("0 으로 최근 캡처 고르기", picked == [.recent] && closed == 1)
 
         // 4칸에 빈 칸 하나: 위 녹화 · 오른쪽 빈 칸 · 아래 원 · 왼쪽 창
         (st.wheelCount, st.wheelSlots) = (4, [.record, nil, .ellipse, .window, .rectangle, nil, nil, nil])

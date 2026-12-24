@@ -64,6 +64,7 @@ final class SettingsModel: ObservableObject {
     @Published var mosaicBlock = 10.0 { didSet { if !loading { store.mosaicBlock = mosaicBlock } } }
 
     @Published private(set) var screenAllowed = false
+    @Published private(set) var scrollAllowed = false
     @Published private(set) var update: Updater.State = .idle
     @Published var autoCheck = true {
         didSet {
@@ -115,7 +116,7 @@ final class SettingsModel: ObservableObject {
         refreshPermission()
     }
 
-    func refreshPermission() { screenAllowed = CGPreflightScreenCaptureAccess() }
+    func refreshPermission() { (screenAllowed, scrollAllowed) = (CGPreflightScreenCaptureAccess(), ScrollPermission.any) }
 
     // MARK: 단축키
 
@@ -198,7 +199,7 @@ final class SettingsModel: ObservableObject {
         applyHotkeys()
     }
 
-    /// 8개를 같은 수정키 + 숫자 1~8 로 맞춘다.
+    /// 모두 같은 수정키 + 숫자(1~9, 0)로 맞춘다.
     func setAll(modifier: Int) {
         stopRecording()
         beforeBulk = hotkeys
@@ -207,7 +208,7 @@ final class SettingsModel: ObservableObject {
         hotkeys = all
         store.hotkeys = all
         wheelHotkey = store.wheelHotkey
-        note = .bulk("모두 \(all[.fullscreen]!.display)~8 로 바꿨습니다.")
+        note = .bulk("모두 \(all[.fullscreen]!.display)~0 으로 바꿨습니다.")
         applyHotkeys()
     }
 
@@ -240,6 +241,7 @@ final class SettingsModel: ObservableObject {
             return "⌘T 는 브라우저의 새 탭 키이기도 합니다. 켜 둔 동안에는 CapturePie 가 먼저 받습니다."
         }
         guard let c = currentCombo, Settings.defaultHotkeys.values.contains(where: { $0.keyCode == c.keyCode }) else { return nil }
+        if c.modifiers == UInt32(cmdKey), c.keyCode == UInt32(kVK_ANSI_0) { return "⌘0 은 브라우저의 원래 크기로 보기 키이기도 합니다. 켜 둔 동안에는 CapturePie 가 먼저 받습니다." }
         if c.modifiers == UInt32(cmdKey) { return "\(c.display) 는 브라우저의 탭 이동 키이기도 합니다. 켜 둔 동안에는 CapturePie 가 먼저 받습니다." }
         if c.modifiers == UInt32(shiftKey) { return "켜 둔 동안에는 다른 앱에서 이 키의 기호(! @ # 등)를 입력할 수 없습니다." }
         return nil

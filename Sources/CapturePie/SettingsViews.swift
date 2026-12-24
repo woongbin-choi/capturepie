@@ -387,8 +387,8 @@ private struct ActionsTab: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("한 번에 바꾸기")
                     HStack(spacing: 8) {
-                        SoftButton("⌥1~8") { model.setAll(modifier: optionKey) }
-                        SoftButton("⌘1~8") { model.setAll(modifier: cmdKey) }
+                        SoftButton("⌥1~0") { model.setAll(modifier: optionKey) }
+                        SoftButton("⌘1~0") { model.setAll(modifier: cmdKey) }
                     }
                 }
             }
@@ -1103,6 +1103,8 @@ private struct PermissionTab: View {
                 status: model.screenAllowed ? "허용됨" : "꺼져 있음", ok: model.screenAllowed, pane: "Privacy_ScreenCapture")
             row("menubar.dock.rectangle", "바탕화면 폴더", "녹화 파일을 저장하고 목록을 보여 주는 데 씁니다. 처음 쓸 때 macOS 가 물어봅니다.",
                 status: nil, ok: true, pane: "Privacy_FilesAndFolders")
+            row("computermouse", ScrollPermission.paneName, "스크롤 캡처의 자동 스크롤에만 씁니다. 직접 굴릴 때는 없어도 됩니다.",
+                status: model.scrollAllowed ? "허용됨" : "꺼져 있음", ok: model.scrollAllowed, pane: "Privacy_Accessibility")
             Spacer()
         }
     }
@@ -1256,7 +1258,7 @@ private struct ToggleRow: View {
     }
 }
 
-private struct SoftButton: View {
+struct SoftButton: View {
     let title: String
     var primary = false
     let action: () -> Void

@@ -26,6 +26,7 @@ if args.count >= 3, args[1] == "--selftest-scroll" {
         // 웹: 옆 메뉴·떠 있는 그림이 있는 페이지, 표 <비율>: 줄이 다 비슷한 표를 한 번에 본문의 그 비율만큼까지 넘김
         if args.contains("웹") { exit(await ScrollWebSelfTest.run(dir: args[2])) }
         if args.contains("표") { exit(await ScrollWebSelfTest.table(dir: args[2], jump: args.last.flatMap(Double.init) ?? 0.3)) }
+        if args.contains("자동") { exit(await ScrollLiveSelfTest.auto(dir: args[2])) }
         if args.contains("4K") { exit(await ScrollWebSelfTest.bigTable(dir: args[2], speed: args.last.flatMap(Double.init) ?? 4000)) }
         exit(await ScrollLiveSelfTest.run(dir: args[2]))
     }

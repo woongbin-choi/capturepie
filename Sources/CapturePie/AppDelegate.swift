@@ -179,6 +179,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 최근 캡처
 
+    private var historyWC: HistoryController?
+
+    /// ⌥0·원형 메뉴: 최근 캡처를 크게 보는 창. 떠 있으면 닫는다.
+    @MainActor private func toggleHistory() {
+        if let historyWC { historyWC.close(); return }
+        overlay?.close()
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        let h = HistoryController(screen: screen)
+        h.onClose = { [weak self] in self?.historyWC = nil }
+        h.onAction = { [weak self] action, rec in
+            switch action {
+            case .copy: self?.copyAgain(rec)
+            case .save: self?.saveAgain(rec, on: screen)
+            case .combine: self?.sendToCombine(rec)
+            case .clear, .close: break
+            }
+        }
+        historyWC = h
+        h.show()
+    }
+
+    @MainActor @objc private func openHistoryFromMenu() { DispatchQueue.main.async { self.toggleHistory() } }
+
+    private func saveAgain(_ rec: CaptureRecord, on screen: NSScreen) {
+        guard let img = rec.image else { return }
+        // 처음 저장할 때 macOS 가 바탕화면 접근을 물으며 멈출 수 있어 따로 쓴다
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try CaptureFile.save(img, pointScale: rec.scale, in: ScreenRecorder.folder) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let url):
+                    NSSound(named: "Pop")?.play()
+                    CopyToast.show(title: "바탕화면에 저장했습니다", detail: url.lastPathComponent, on: screen)
+                case .failure:
+                    CopyToast.show(title: "저장하지 못했습니다", detail: "시스템 설정 → 파일 및 폴더에서 바탕화면 접근을 확인해 주세요",
+                                   on: screen, duration: 4, symbol: "exclamationmark.triangle")
+                }
+            }
+        }
+    }
+
     private func historyMenuItem() -> NSMenuItem {
         let items = CaptureHistory.shared.items
         let root = NSMenuItem(title: items.isEmpty ? "최근 캡처" : "최근 캡처 (\(items.count))", action: nil, keyEquivalent: "")
@@ -188,6 +230,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let none = NSMenuItem(title: "아직 복사한 캡처가 없습니다", action: nil, keyEquivalent: "")
             none.isEnabled = false
             sub.addItem(none)
+        }
+        if !items.isEmpty {
+            let all = NSMenuItem(title: "크게 보기…", action: #selector(openHistoryFromMenu), keyEquivalent: "")
+            all.target = self
+            sub.addItem(all)
+            sub.addItem(.separator())
         }
         for rec in items {
             let title = "\(rec.detail)   \(CaptureHistory.timeLabel(rec.date))"
@@ -219,15 +267,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func copyFromHistory(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID, let rec = CaptureHistory.shared.record(id: id),
-              let img = rec.image else { return }
+        guard let id = sender.representedObject as? UUID, let rec = CaptureHistory.shared.record(id: id) else { return }
+        copyAgain(rec)
+    }
+
+    private func copyAgain(_ rec: CaptureRecord) {
+        guard let img = rec.image else { return }
         ClipboardWriter.write(img, pointScale: rec.scale)
         NSSound(named: "Pop")?.play()
         CopyToast.show(detail: rec.detail)
     }
 
     @objc private func sendHistoryToCombine(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID, let img = CaptureHistory.shared.record(id: id)?.image else { return }
+        guard let id = sender.representedObject as? UUID, let rec = CaptureHistory.shared.record(id: id) else { return }
+        sendToCombine(rec)
+    }
+
+    private func sendToCombine(_ rec: CaptureRecord) {
+        guard let img = rec.image else { return }
         let c = openCombine()
         c.canvas.insert([img], startingAt: c.canvas.selected)
     }
@@ -287,6 +344,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if kind == .scroll {
             MainActor.assumeIsolated { toggleScroll() }
+            return
+        }
+        if kind == .recent {
+            MainActor.assumeIsolated { toggleHistory() }
             return
         }
         if kind == .combine {
@@ -423,8 +484,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.showPermissionAlert(error)
             }
         }
+        s.onNeedsPermission = { [weak self] in self?.askAutoScroll($0) }
         scroller = s
         s.show()
+    }
+
+    /// 자동 스크롤 권한 안내. macOS 27.3 부터는 시스템 창이 뜨지 않아 누를 단추를 순서대로 알려 준다.
+    @MainActor
+    private func askAutoScroll(_ target: ScrollTarget?) {
+        let level = ScrollPermission.level(for: target), name = target?.name ?? "굴릴 앱"
+        ScrollPermission.request(for: target)
+        guard #available(macOS 27.3, *) else { return }   // 시스템 창이 안내한다
+        let a = NSAlert()
+        if level == .app {
+            a.messageText = "\(name) 창은 '앱 선택' 허용만으로는 굴릴 수 없습니다"
+            a.informativeText = "이 창에는 옮길 수 있는 스크롤 막대가 없습니다. 자동으로 굴리려면 목록에서 CapturePie 를 지우고 다시 넣으면서 '시스템 보호 기능 오버라이드'를 골라야 합니다.\n\n이 허용은 Mac 과 모든 앱을 제어할 수 있는 큰 권한입니다. 원하지 않으면 '시작'을 누르고 직접 굴려 주세요."
+        } else {
+            a.messageText = "자동 스크롤을 쓰려면 설정에서 허용해 주세요"
+            a.informativeText = """
+            1. 목록 아래 + 를 누르고 '최근 요청'에서 CapturePie 를 고릅니다.
+            2. 둘 중 하나를 고릅니다.
+              • 앱 선택: \(name)만 허용합니다. 안 굴러가는 앱도 있습니다.
+              • 시스템 보호 기능 오버라이드: 어느 앱이든 굴릴 수 있지만, Mac 전체를 제어할 수 있는 큰 권한입니다.
+            3. 허용을 마치고 자동 스크롤을 다시 누릅니다.
+
+            허용했는데도 이 창이 또 뜨면 CapturePie 를 껐다 켜 주세요. 직접 굴리는 스크롤 캡처는 허용 없이도 됩니다.
+            """
+        }
+        a.addButton(withTitle: "설정 열기")
+        a.addButton(withTitle: "닫기")
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn,
+              let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
+        NSWorkspace.shared.open(url)
+        ScrollPermission.waitForGrant(target, from: level) {
+            CopyToast.show(title: "허용되었습니다", detail: "스크롤 캡처에서 자동 스크롤을 다시 눌러 주세요", duration: 4,
+                           symbol: "checkmark.circle")
+        }
     }
 
     // MARK: 화면 녹화

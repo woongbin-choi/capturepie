@@ -355,6 +355,25 @@ enum ScrollSelfTest {
             bar.state = .capturing(points: 12345, gaps: 2, lost: false); let t4 = text()
             check("막대 안내 글", b1 == "시작" && t1.contains("⌥9") && b2 == "완료" && t2.contains("12,345pt") && t3.contains("위로 되돌리면") && t4.contains("2곳 빠짐"),
                   "\(t1) / \(t2) / \(t3) / \(t4)")
+            bar.state = .capturing(points: 12345, gaps: 0, lost: false)
+            bar.auto = .running; bar.layout(); let a1 = text(), n1 = bar.autoButton.title
+            bar.auto = .waiting; let a2 = text()
+            bar.auto = .off; bar.autoRefused = true; bar.layout(); let a3 = text(), n3 = bar.autoButton.title
+            bar.frame.size.width = 380; bar.layout()
+            check("자동 스크롤 단추와 안내 글", a1.contains("12,345pt") && n1 == "자동 멈춤" && a2.contains("틀 안") && a3.contains("직접") && n3 == "자동 스크롤"
+                  && bar.autoButton.title == "자동", "\(a1) / \(a2) / \(a3)")
+
+            // 자동 스크롤 끝내기 판단
+            var w = AutoScrollWatch(now: 0)
+            w.saw(.started, now: 0.1); w.saw(.unchanged, now: 1)
+            check("처음부터 안 움직이면 '안 굴러감'", w.verdict(now: 1.7) == .go && w.verdict(now: 1.9) == .stuck)
+            w = AutoScrollWatch(now: 0)
+            w.saw(.appended(40), now: 1); w.saw(.lost, now: 2)
+            check("굴러가다 멈추면 '끝'", w.verdict(now: 2.7) == .go && w.verdict(now: 2.9) == .ended)
+            w.rest(now: 10)
+            check("틀 밖에서 쉰 시간은 안 셈", w.verdict(now: 11) == .go)
+            for i in 0..<100 { w.saw(.moved, now: 10 + Double(i) / 10) }
+            check("높이가 안 늘면 화면이 깜빡여도 끝남", w.verdict(now: 17) == .go && w.verdict(now: 18.1) == .ended)
         }
         return failures
     }

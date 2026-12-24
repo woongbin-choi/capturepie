@@ -10,7 +10,7 @@ protocol CaptureShape {
 extension ShapeKind {
     var shape: CaptureShape {
         switch self {
-        case .fullscreen, .rectangle, .combine, .recapture, .window, .record, .scroll: return RectangleShape()   // 전체 화면은 오버레이를 거치지 않아 실제로 쓰이지 않는다
+        case .fullscreen, .rectangle, .combine, .recapture, .window, .record, .scroll, .recent: return RectangleShape()   // 전체 화면은 오버레이를 거치지 않아 실제로 쓰이지 않는다
         case .ellipse: return EllipseShape()
         case .freeform: return FreeformShape()
         }

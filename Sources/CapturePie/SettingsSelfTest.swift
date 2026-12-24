@@ -110,7 +110,7 @@ enum SettingsSelfTest {
         wc.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
         check("녹화 중 창을 떠나면 단축키가 꺼진 채 남지 않음", !m.recording && registered == 4)
         m.setAll(modifier: cmdKey)
-        let all = ShapeKind.allCases.allSatisfy { s.hotkeys[$0]?.display == "⌘\($0.digit)" }
+        let all = ShapeKind.allCases.allSatisfy { s.hotkeys[$0]?.display == "⌘\($0.digitKey)" }
         m.undoBulk()
         check("한 번에 바꾸고 되돌리기", all && s.hotkeys[.ellipse]?.display == "⇧⌘K" && s.hotkeys[.record]?.display == "⌥8")
         fail = ["창 ⌥7"]
@@ -144,7 +144,22 @@ enum SettingsSelfTest {
         check("추천 조합: ⌘T 는 새 탭 안내와 함께 저장, 첫 번째는 기본값", cmdT && s.wheelHotkey == Settings.defaultWheelHotkey && m.sideEffect == nil)
 
         // MARK: 원형 메뉴 구성
-        check("구성 기본값은 8칸 전부", m.wheelCount == 8 && s.wheelSlots == Settings.defaultWheelSlots && m.isDefaultWheel)
+        check("구성 기본값은 최근 캡처가 든 8칸", m.wheelCount == 8 && s.wheelSlots == Settings.defaultWheelSlots && m.isDefaultWheel && m.slot(of: .recent) == 5)
+        let mine: [ShapeKind?] = [.fullscreen, .rectangle, .scroll, .record, .combine, nil, .freeform, .ellipse]
+        let grown = Settings.addingRecent(to: mine, count: 5)
+        let hole = Settings.addingRecent(to: [.record, nil, .ellipse, .window, .rectangle, nil, nil, nil], count: 4)
+        let shifted = Settings.addingRecent(to: [.fullscreen, .rectangle, .ellipse, .freeform, nil, nil, nil, nil], count: 3)
+        let packed: [ShapeKind?] = Array(ShapeKind.allCases.prefix(8))
+        let same = Settings.addingRecent(to: packed, count: 8)
+        check("꾸민 원에 최근 캡처를 한 번 넣음: 한 칸 늘리거나 빈 칸에, 다 찼으면 그대로",
+              grown.1 == 6 && grown.0 == [.fullscreen, .rectangle, .scroll, .record, .combine, .recent, .freeform, .ellipse]
+              && hole.1 == 4 && hole.0[1] == .recent && shifted.1 == 4 && shifted.0 == [.fullscreen, .rectangle, .ellipse, .recent, nil, nil, nil, .freeform]
+              && same.1 == 8 && same.0 == packed)
+        let hkSaved = UserDefaults.standard.data(forKey: "hotkeys")
+        let zero = Settings.defaultHotkeys[.recent]!
+        UserDefaults.standard.set(try? JSONEncoder().encode(["window": zero]), forKey: "hotkeys")
+        check("직접 정한 ⌥0 은 새 기능의 기본값에 밀리지 않음", s.hotkeys[.window] == zero && s.hotkeys[.recent] == nil)
+        UserDefaults.standard.set(hkSaved, forKey: "hotkeys")
         m.setWheelCount(4)
         check("4칸으로 줄이면 앞의 4개만", s.wheelCount == 4 && m.visibleSlots == [.fullscreen, .rectangle, .ellipse, .freeform] && m.slot(of: .record) == nil)
         m.place(.record, at: 1)
@@ -268,8 +283,8 @@ enum SettingsSelfTest {
         click(622, 234)
         let armed = m.recording
         shot("settings-recording.png")
-        w.sendEvent(key(kVK_ANSI_0, [.option], "º"))
-        check("단축키 칸을 클릭하고 ⌥0 을 누르면 바뀜", armed && !m.recording && s.hotkeys[.ellipse]?.display == "⌥0")
+        w.sendEvent(key(kVK_ANSI_G, [.option], "©"))
+        check("단축키 칸을 클릭하고 ⌥G 를 누르면 바뀜", armed && !m.recording && s.hotkeys[.ellipse]?.display == "⌥G")
         click(622, 234)
         let took = w.performKeyEquivalent(with: key(kVK_ANSI_J, [.command], "j"))
         check("⌘ 조합도 창이 받음", took && s.hotkeys[.ellipse]?.display == "⌘J")
@@ -293,7 +308,7 @@ enum SettingsSelfTest {
         m.setWheelCount(4)
         m.removeFromWheel(.freeform)
         let up = CGPoint(x: 240, y: 134), right = CGPoint(x: 390, y: 284), down = CGPoint(x: 240, y: 434), left = CGPoint(x: 90, y: 284)
-        dragMouse(CGPoint(x: 388, y: 600), left, midShot: "settings-drag.png")
+        dragMouse(CGPoint(x: 351, y: 600), left, midShot: "settings-drag.png")
         check("목록에서 화면 녹화를 끌어 왼쪽 빈 칸에 넣음", m.visibleSlots == [.fullscreen, .rectangle, .ellipse, .record])
         dragMouse(left, up)
         check("칸끼리 끌면 맞바뀜", m.visibleSlots == [.record, .rectangle, .ellipse, .fullscreen])
